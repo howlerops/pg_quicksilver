@@ -868,22 +868,60 @@ orders mirror. Figures are RssAnon, in MB.
   grew 3.7 MB over 1,800 unrouted statements, which matches the RssAnon slope. It is not
   bounded by `duckdb.memory_limit`.
 - `CALL duckdb.recycle_ddb();` returns most of it. One call took a backend from 36.3 to
-  22.7 MB in 17 ms. The next statement then pays the lake re-attach, about 0.25 s. With a
-  recycle every 4,000 statements, the routed GROUP BY workload stayed between 16.5 and
-  38.0 MB over 20,000 statements, where without it the same run reached 47.2 MB.
-- The extension cannot do this itself. pg_duckdb refuses `recycle_ddb()` inside a function
-  or a planner call ("cannot be executed from a function") and accepts it only as a
-  top-level `CALL`. So a backend's DuckDB instance is recycled only by the application,
-  or by a pooler that resets the connection, between statements and outside a
-  transaction block.
+  22.7 MB in 17 ms. The next statement then pays the lake re-attach, about 0.25 s.
 
-Size each routed backend that has run a lake statement for about 40 MB of anonymous
+The extension recycles the instance itself, so the application does not have to.
+Two settings decide when (`quicksilver.recycle_after_statements`, default 5000: DuckDB
+statements the router has started on the instance; `quicksilver.recycle_above_mb`,
+default 5: private memory grown since the instance warmed up, which is read from
+`/proc/self/statm` every 64 statements). Either one makes the instance due, and it is
+replaced at the start of the next top-level SELECT, before that statement is planned or
+run. The same happens after a routed read is cut short by an error (a timeout or a
+cancel): its DuckDB result is left behind, so the instance is replaced too, and
+`quicksilver.duck_recycles()` counts this backend's recycles. Both settings are 0 to turn
+their trigger off. The recycle is refused, and tried again at the next top-level SELECT,
+inside a transaction block, inside a function or a nested statement, and while a routed
+mirror node or DuckDB transaction of the session is open: pg_duckdb itself permits
+`duckdb.recycle_ddb()` only as a top-level statement. An application can still issue the
+`CALL` between statements, outside transactions, as before.
+
+Measured on pg_quicksilver 0.1 with pg_duckdb 1.2.2 (PostgreSQL 17.12): one backend, the
+six-statement mixed workload of `bench/upstream/ducklake-read-leak` (five routed reads of
+the 1,000,000-row orders mirror or the customers table, one unrouted read), RssAnon in MB,
+recycling off and then with the defaults:
+
+| statements | off | defaults | recycles (defaults) |
+|---:|---:|---:|---:|
+| 1,000 | 39.8 | 38.5 | 0 |
+| 5,000 | 46.7 | 44.6 | 1 |
+| 25,000 | 72.5 | 43.5 | 6 |
+| 50,000 | 80.1 | 43.4 | 12 |
+| 100,000 | 85.8 | 45.9 | 24 |
+| 200,000 | 90.1 | 42.1 | 49 |
+
+With the defaults there were no errors, and each run compared 2,000 sampled answers with
+the heap's: all equal. Statement latency was the same with and without recycling (p50
+6.0 to 6.8 ms in both); each recycle adds one lake re-attach of about 0.2 to 0.25 s to
+the statement that follows it, which is about one statement in 4,000 here. The workload
+ran on a shared host, so the p99 figures (23 ms with recycling, 42 ms without) are not a
+claim about recycling.
+
+Two limits of the measurement. First, a warmed instance is itself about 38 to 40 MB on
+this workload, so a recycle returns the backend to about that level rather than to the
+16 MB of an idle attachment: the defaults keep the peak near 45 MB, not below 40. Second,
+the statement count is the number of DuckDB statements the router's own scan starts; the
+memory trigger does not depend on it.
+
+Transaction blocks and cursors: 300 cycles of `BEGIN; three routed reads; COMMIT` and 300
+cycles of `BEGIN; DECLARE ... FETCH; CLOSE; COMMIT` on one backend, with the recycle
+threshold lowered to 50, moved the counter zero times inside a block and 17 times in all, every one at a top-level
+statement after a COMMIT. All 600 block answers equalled the heap's and none failed.
+
+Size each routed backend that has run a lake statement for about 45 MB of anonymous
 memory at its peak, on top of its ordinary per-connection memory, and do not count the
 backends' DuckDB memory as shared with each other. A pool that keeps many backends
-warm multiplies that figure by the number of backends. If the application can issue the
-`CALL` every few thousand routed statements, outside transactions, the peak stays near
-38 MB in the measured workload. These figures come from one pg_duckdb build and have
-not been measured on a newer pg_duckdb or DuckDB.
+warm multiplies that figure by the number of backends. These figures come from one
+pg_duckdb build and have not been measured on a newer pg_duckdb or DuckDB.
 
 ## Verifying the mirror
 

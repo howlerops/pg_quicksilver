@@ -161,6 +161,12 @@ CREATE FUNCTION quicksilver.report_join_complete(heap regclass, column_name name
 CREATE FUNCTION quicksilver.attach_lakes() RETURNS integer
     AS 'MODULE_PATHNAME', 'qs_attach_lakes_sql' LANGUAGE C;
 
+-- How many times this session's DuckDB instance has been recycled by the router
+-- (quicksilver.recycle_after_statements, quicksilver.recycle_above_mb, or an
+-- aborted mirror node). Counts this backend only.
+CREATE FUNCTION quicksilver.duck_recycles() RETURNS bigint
+    AS 'MODULE_PATHNAME', 'qs_duck_recycles' LANGUAGE C;
+
 CREATE FUNCTION quicksilver.mirror_status(
     OUT heap regclass, OUT mirror regclass, OUT usable boolean, OUT reason text,
     OUT unusable_columns text, OUT applied_lsn pg_lsn, OUT current_lsn pg_lsn,

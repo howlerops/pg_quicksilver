@@ -17,6 +17,10 @@
 #include <float.h>
 #include <limits.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #include "access/htup_details.h"
 #include "access/parallel.h"
@@ -57,6 +61,7 @@
 #include "parser/parse_relation.h"
 #include "parser/parsetree.h"
 #include "storage/condition_variable.h"
+#include "storage/fd.h"
 #include "storage/ipc.h"
 #include "storage/lmgr.h"
 #include "storage/lwlock.h"
@@ -172,6 +177,15 @@ static bool qs_log_decisions = false;
 static bool qs_tolerate_lost_errors = false;
 static int	qs_negative_ttl = 60;
 static int	qs_stats_max = 2000;
+/* Defaults of quicksilver.recycle_after_statements / quicksilver.recycle_above_mb (see qs_duck_count) */
+#define RECYCLE_AFTER_DEFAULT	5000
+#define RECYCLE_ABOVE_MB_DEFAULT	5
+/* DuckDB statements between two readings of the backend's memory (qs_duck_count) */
+#define QS_RECYCLE_PROBE_EVERY	64
+/* DuckDB statements an instance runs before its memory is taken as the baseline (qs_duck_count) */
+#define QS_RECYCLE_WARMUP	1000
+static int	qs_recycle_after = RECYCLE_AFTER_DEFAULT;	/* quicksilver.recycle_after_statements */
+static int	qs_recycle_above_mb = RECYCLE_ABOVE_MB_DEFAULT;	/* quicksilver.recycle_above_mb */
 
 /* ---------------------------------------------------------------- reasons */
 
@@ -554,6 +568,25 @@ static bool qs_duck_used = false;
 static bool qs_attach_open = false;
 static int	qs_mirror_live = 0;
 static bool qs_duck_dirty = false;
+
+/*
+ * The DuckDB instance of this backend is recycled (qs_duck_recycle) at the start of a top-level
+ * SELECT, where pg_duckdb allows it (qs_recycle_point). Why:
+ *
+ * qs_duck_due: a recycle is wanted: the instance is dirty (qs_duck_dirty), or the router has run
+ * quicksilver.recycle_after_statements statements on it, or its private memory has grown by
+ * quicksilver.recycle_above_mb since it was first used (qs_duck_count). A recycle that is not
+ * possible yet is tried again at the next top-level SELECT.
+ *
+ * qs_duck_stmts: DuckDB statements the router has started on this instance. qs_duck_base_kb:
+ * private anonymous memory (KB) when the instance was first used, -1 until then. qs_recycles_total:
+ * recycles of this backend's instance (quicksilver.duck_recycles()).
+ */
+static bool qs_duck_due = false;
+static int64 qs_duck_stmts = 0;
+static long qs_duck_base_kb = -1;
+static int64 qs_recycles_total = 0;
+static bool qs_recycle_refused_logged = false;
 static HTAB *qs_mirror_hash = NULL;
 static HTAB *qs_allow_hash = NULL;
 static HTAB *qs_name_hash = NULL;
@@ -649,6 +682,7 @@ static QsLast qs_last;
 
 /* hooks */
 static planner_hook_type prev_planner_hook = NULL;
+static ExecutorStart_hook_type prev_ExecutorStart = NULL;
 static ExecutorRun_hook_type prev_ExecutorRun = NULL;
 static ExecutorFinish_hook_type prev_ExecutorFinish = NULL;
 static ProcessUtility_hook_type prev_ProcessUtility = NULL;
@@ -670,6 +704,7 @@ PG_FUNCTION_INFO_V1(qs_reasons);
 PG_FUNCTION_INFO_V1(qs_reset);
 PG_FUNCTION_INFO_V1(qs_allowlist_problems);
 PG_FUNCTION_INFO_V1(qs_attach_lakes_sql);
+PG_FUNCTION_INFO_V1(qs_duck_recycles);
 
 /* ================================================================ constructs */
 
@@ -2057,37 +2092,167 @@ qs_duck_end(bool failed)
 	return ok;
 }
 
-/* A DuckDB connection left holding an open result by an abort is replaced. */
+/*
+ * Private anonymous memory of this backend, in KB: the resident pages that are not shared
+ * (/proc/self/statm: resident minus shared, which holds the file-backed and shared-memory
+ * pages). -1 where /proc is not there.
+ */
+static long
+qs_anon_kb(void)
+{
+	FILE	   *f;
+	long		size = 0,
+				resident = 0,
+				shared = 0;
+	long		kb_per_page = sysconf(_SC_PAGESIZE) / 1024;
+
+	f = AllocateFile("/proc/self/statm", PG_BINARY_R);
+	if (f == NULL)
+		return -1;
+	if (fscanf(f, "%ld %ld %ld", &size, &resident, &shared) != 3)
+		resident = shared = -1;
+	FreeFile(f);
+	if (resident < 0 || shared < 0)
+		return -1;
+	return (resident - shared) * kb_per_page;
+}
+
+/*
+ * One DuckDB statement the router has started (qs_mirror_start), on the instance this backend has.
+ * Every one counts towards quicksilver.recycle_after_statements. The memory baseline is taken at the
+ * QS_RECYCLE_WARMUP-th statement after the instance was (re)created, and every QS_RECYCLE_PROBE_EVERY
+ * statements after that the memory is read against quicksilver.recycle_above_mb.
+ */
 static void
+qs_duck_count(void)
+{
+	qs_duck_stmts++;
+	if (qs_duck_base_kb < 0 && qs_duck_stmts >= QS_RECYCLE_WARMUP)
+	{
+		/* the instance has warmed up: its first statements allocate most of what it starts with */
+		qs_duck_base_kb = qs_anon_kb();
+		return;
+	}
+	if (qs_recycle_after > 0 && qs_duck_stmts >= qs_recycle_after)
+		qs_duck_due = true;
+	if (qs_recycle_above_mb > 0 && qs_duck_base_kb >= 0 && qs_duck_stmts % QS_RECYCLE_PROBE_EVERY == 0)
+	{
+		long		kb = qs_anon_kb();
+
+		if (kb >= 0 && kb - qs_duck_base_kb > (long) qs_recycle_above_mb * 1024)
+			qs_duck_due = true;
+	}
+}
+
+/*
+ * The procedure duckdb.recycle_ddb(). It is a procedure, which LookupFuncName does not find (it
+ * returned InvalidOid, so the recycle that qs_duck_dirty asks for never ran before this change):
+ * resolved the way CALL resolves it.
+ */
+static Oid
+qs_recycle_proc(void)
+{
+	ObjectWithArgs *owa = makeNode(ObjectWithArgs);
+
+	owa->objname = list_make2(makeString("duckdb"), makeString("recycle_ddb"));
+	owa->objargs = NIL;
+	owa->args_unspecified = false;
+	return LookupFuncWithArgs(OBJECT_PROCEDURE, owa, true);
+}
+
+/*
+ * Replace this backend's DuckDB instance: pg_duckdb's duckdb.recycle_ddb() drops its database and
+ * connection, and the next routed statement starts a new one and attaches the lakes again (the
+ * state below is reset so that it does). Called only from qs_recycle_point. pg_duckdb refuses the
+ * call where it is not a top-level statement or is in a transaction block; a refusal is caught,
+ * logged once at DEBUG1, and leaves the instance due: the next top-level SELECT tries again. The
+ * call runs as the mirror role where that is not a superuser, as every DuckDB call of ours does
+ * (qs_elev_begin), so that pg_duckdb accepts it; it grants nothing a role did not have.
+ *
+ * Returns true if the instance was recycled.
+ */
+static bool
 qs_duck_recycle(void)
 {
-	Oid			fn;
+	Oid			fn = InvalidOid;
 	QsElev		elev;
 	bool		save_busy = qs_busy;
+	volatile bool done = false;
+	MemoryContext old = CurrentMemoryContext;
 
-	if (!qs_duck_dirty)
-		return;
-	qs_duck_dirty = false;
-	qs_elev_begin(&elev);
-	fn = LookupFuncName(list_make2(makeString("duckdb"), makeString("recycle_ddb")), 0, NULL, true);
-	if (OidIsValid(fn))
+	elev.on = false;
+	qs_busy = true;
+	PG_TRY();
 	{
-		qs_busy = true;
-		PG_TRY();
+		qs_elev_begin(&elev);
+		fn = qs_recycle_proc();
+		if (OidIsValid(fn))
 		{
 			OidFunctionCall0(fn);
+			done = true;
 		}
-		PG_FINALLY();
-		{
-			qs_busy = save_busy;
-			qs_elev_end(&elev);
-		}
-		PG_END_TRY();
 	}
-	else
-		qs_elev_end(&elev);
+	PG_CATCH();
+	{
+		ErrorData  *ed;
+
+		MemoryContextSwitchTo(old);
+		ed = CopyErrorData();
+		FlushErrorState();
+		if (!qs_recycle_refused_logged)
+		{
+			qs_recycle_refused_logged = true;
+			elog(DEBUG1, "pg_quicksilver: DuckDB instance not recycled at this statement: %s",
+				 ed->message ? ed->message : "unknown error");
+		}
+		FreeErrorData(ed);
+	}
+	PG_END_TRY();
+	qs_elev_end(&elev);
+	qs_busy = save_busy;
+	if (!done)
+		return false;
+
+	qs_duck_dirty = false;
+	qs_duck_due = false;
+	qs_duck_stmts = 0;
+	qs_duck_base_kb = -1;
+#ifdef __GLIBC__
+	/* the freed instance is free heap; give what can be given back to the OS */
+	(void) malloc_trim(0);
+#endif
 	qs_lakes_attached = false;
+	qs_attach_open = false;
 	qs_attach_retry_at = 0;
+	qs_recycles_total++;
+	return true;
+}
+
+/*
+ * The start of a statement being planned, before our planner hook has handed it to pg_duckdb's
+ * (which marks the statement as not top-level, and then pg_duckdb refuses a recycle). A recycle
+ * happens here only for a SELECT that might run DuckDB, when nothing of DuckDB's is in use: no
+ * statement of this extension or of an identity switch is on the stack, no routed mirror node is
+ * live, DuckDB holds no transaction of this session's, and the statement is not in a transaction
+ * block (which is also what pg_duckdb requires of its procedure).
+ */
+static void
+qs_recycle_point(CmdType cmd)
+{
+	if (!qs_duck_dirty && !qs_duck_due)
+		return;
+	if (cmd != CMD_SELECT || qs_busy || qs_in_ext > 0 || qs_elev_open > 0 ||
+		qs_mirror_live > 0 || qs_duck_used || qs_duck_foreign || IsInParallelMode() ||
+		!IsTransactionState() || IsInTransactionBlock(true))
+		return;
+	(void) qs_duck_recycle();
+}
+
+/* quicksilver.duck_recycles(): recycles of this backend's DuckDB instance, by the router (qs_duck_recycle) */
+Datum
+qs_duck_recycles(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_INT64(qs_recycles_total);
 }
 
 /*
@@ -5237,6 +5402,7 @@ qs_mirror_start(QsScanState *st, EState *estate)
 	}
 	PG_END_TRY();
 	qs_call_end(&call);
+	qs_duck_count();
 	INSTR_TIME_SET_CURRENT(t1);
 	INSTR_TIME_ACCUM_DIFF(st->mirror_time, t1, t0);
 	return true;
@@ -5472,7 +5638,6 @@ qs_begin_scan(CustomScanState *node, EState *estate, int eflags)
 		}
 	}
 	qs_pin();
-	qs_duck_recycle();
 	if (qs_attach_lakes(false) < 0)
 	{
 		/* the lake is not readable here now: the heap answers, and the detail says why */
@@ -6171,7 +6336,6 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 	 * of the registry this decision points into, a registry that moved under
 	 * it sends the decision round again (it does not attach twice).
 	 */
-	qs_duck_recycle();
 	if (!qs_lakes_attached && qs_lakes != NIL &&
 		(qs_attach_retry_at == 0 || GetCurrentTimestamp() >= qs_attach_retry_at))
 	{
@@ -6411,6 +6575,7 @@ qs_planner(Query *parse, const char *query_string, int cursorOptions, ParamListI
 		return standard_planner(parse, query_string, cursorOptions, boundParams);
 	}
 	qs_retire_sweep();
+	qs_recycle_point(parse->commandType);
 	qs_in_ext++;
 	PG_TRY();
 	{
@@ -6540,6 +6705,23 @@ qs_ExecutorRun(QueryDesc *queryDesc, ScanDirection direction, uint64 count, bool
 		qs_in_ext--;
 	}
 	PG_END_TRY();
+}
+
+/*
+ * A statement whose plan is cached is not planned again, so the recycle point of the planner
+ * (qs_recycle_point) does not see it: this is the point for it. It comes before pg_duckdb's
+ * executor start hook, which marks a statement that is not a DuckDB plan as not top level, so
+ * the statement is still top level here if it is one at all (qs_in_ext is 0 outside a run).
+ */
+static void
+qs_ExecutorStart(QueryDesc *queryDesc, int eflags)
+{
+	if (queryDesc->operation == CMD_SELECT)
+		qs_recycle_point(CMD_SELECT);
+	if (prev_ExecutorStart)
+		prev_ExecutorStart(queryDesc, eflags);
+	else
+		standard_ExecutorStart(queryDesc, eflags);
 }
 
 static void
@@ -7480,6 +7662,17 @@ _PG_init(void)
 	DefineCustomIntVariable("quicksilver.stats_max",
 							"Statements tracked by quicksilver.decisions.", NULL,
 							&qs_stats_max, 2000, 100, 1000000, PGC_POSTMASTER, 0, NULL, NULL, NULL);
+	DefineCustomIntVariable("quicksilver.recycle_after_statements",
+							"DuckDB statements the router runs on a backend's DuckDB instance before the instance is recycled. 0 turns this off.",
+							"A recycle drops pg_duckdb's DuckDB database and connection (duckdb.recycle_ddb()), and the next routed "
+							"statement attaches the lakes again, which costs about a quarter of a second. It is made at the start of a "
+							"top-level SELECT, never inside a transaction block or a function. See docs/16 and docs/40.",
+							&qs_recycle_after, RECYCLE_AFTER_DEFAULT, 0, INT_MAX, PGC_USERSET, 0, NULL, NULL, NULL);
+	DefineCustomIntVariable("quicksilver.recycle_above_mb",
+							"Recycle a backend's DuckDB instance once its private memory has grown by this much since the instance was first used. 0 turns this off.",
+							"Private memory is the resident memory that is not shared (/proc/self/statm), read every "
+							"64 statements. It works around a leak in DuckDB and DuckLake reads (bench/upstream/ducklake-read-leak).",
+							&qs_recycle_above_mb, RECYCLE_ABOVE_MB_DEFAULT, 0, INT_MAX, PGC_USERSET, GUC_UNIT_MB, NULL, NULL, NULL);
 	MarkGUCPrefixReserved("quicksilver");
 
 	EnableQueryId();
@@ -7511,6 +7704,8 @@ _PG_init(void)
 	shmem_startup_hook = qs_shmem_startup;
 	prev_planner_hook = planner_hook;
 	planner_hook = qs_planner;
+	prev_ExecutorStart = ExecutorStart_hook;
+	ExecutorStart_hook = qs_ExecutorStart;
 	prev_ExecutorRun = ExecutorRun_hook;
 	ExecutorRun_hook = qs_ExecutorRun;
 	prev_ExecutorFinish = ExecutorFinish_hook;
