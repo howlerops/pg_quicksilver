@@ -184,6 +184,12 @@ CREATE FUNCTION quicksilver.last_decision(
     OUT queryid bigint, OUT heap_cost float8, OUT mirrored_rows float8)
     RETURNS SETOF record AS 'MODULE_PATHNAME', 'qs_last_decision' LANGUAGE C;
 
+-- The work the last routing decision of this session did on the mirror entries: target list entries
+-- copied into the routed subquery, columns fingerprinted, subqueries serialized, Vars walked. It
+-- depends on the columns the statement reads, not on the table's width (a regression guard).
+CREATE FUNCTION quicksilver.decision_work() RETURNS jsonb
+    AS 'MODULE_PATHNAME', 'qs_decision_work' LANGUAGE C;
+
 -- So that a caller can tell "stayed on the heap" from "was never considered".
 CREATE FUNCTION quicksilver.forget_last() RETURNS void
     AS 'MODULE_PATHNAME', 'qs_forget_last' LANGUAGE C;

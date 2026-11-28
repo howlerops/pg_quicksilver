@@ -425,6 +425,8 @@ typedef struct QsMirror
 	uint64		epoch;			/* qs_relcache_epoch when it was built began: a watched relation changed since, it is built again */
 	bool		subq_hashed;	/* subq_hash is the hash of subquery's text, computed once (qs_fp_mirror) */
 	uint64		subq_hash;
+	bool		fp_valid;		/* fp is the entry's fingerprint; cleared whenever the entry is built or copied */
+	uint64		fp;
 } QsMirror;
 
 /* One row of quicksilver.join_domains (all of them are kept, in qs_cache_cxt). */
@@ -703,6 +705,23 @@ PG_FUNCTION_INFO_V1(qs_decisions);
 PG_FUNCTION_INFO_V1(qs_reasons);
 PG_FUNCTION_INFO_V1(qs_reset);
 PG_FUNCTION_INFO_V1(qs_allowlist_problems);
+PG_FUNCTION_INFO_V1(qs_decision_work);
+
+/*
+ * The work the last routing decision of this session did on the mirror entries: what it copied, what
+ * it fingerprinted and serialized, and what it walked. Per decision (reset when qs_decide starts), so
+ * that the regression test can hold the cost of a statement to the columns it reads, not the table's
+ * width (quicksilver.decision_work()).
+ */
+typedef struct QsWork
+{
+	int64		targets_copied;		/* target list entries copied into a routed subquery */
+	int64		fp_columns;			/* columns walked to build a mirror entry's fingerprint */
+	int64		nodes_serialized;	/* subqueries serialized to build a fingerprint */
+	int64		vars_walked;		/* Vars examined when a mirror subquery was trimmed */
+} QsWork;
+
+static QsWork qs_work;
 PG_FUNCTION_INFO_V1(qs_attach_lakes_sql);
 PG_FUNCTION_INFO_V1(qs_duck_recycles);
 
@@ -1181,12 +1200,14 @@ qs_build_mirror(QsMirror *m)
 	 */
 	if (IsInParallelMode() || !IsTransactionState() || qs_duck_used || qs_duck_foreign)
 	{
+		m->fp_valid = false;
 		m->usable = false;
 		m->transient = true;
 		m->reason = IsInParallelMode() ? "mirror relation is not built inside a parallel operation (not waited for)"
 			: "mirror relation is not built while DuckDB works in this transaction (not waited for)";
 		return;
 	}
+	m->fp_valid = false;		/* the entry is changed below (or left unusable): its fingerprint is made again */
 	save_nest = NewGUCNestLevel();
 	(void) set_config_option("lock_timeout", QS_BUILD_LOCK_TIMEOUT, PGC_USERSET, PGC_S_SESSION,
 							 GUC_ACTION_SAVE, true, 0, false);
@@ -2433,12 +2454,32 @@ qs_fp_str(uint64 h, const char *s)
 	return h;
 }
 
+static uint64 qs_fp_mirror_calc(QsMirror *m);
+
+/*
+ * The fingerprint of a mirror entry, computed once for the entry as it is built (fp_valid). It is
+ * O(the entry's width), and every decision compares the digests of the entries it read twice: a
+ * fingerprint per decision made a thousand-column table cost O(width) each time.
+ */
 static uint64
 qs_fp_mirror(QsMirror *m)
+{
+	if (!m->fp_valid)
+	{
+		m->fp = qs_fp_mirror_calc(m);
+		m->fp_valid = true;
+	}
+	return m->fp;
+}
+
+static uint64
+qs_fp_mirror_calc(QsMirror *m)
 {
 	uint64		h = QS_FP_INIT;
 	ListCell   *lc;
 	int			i;
+
+	qs_work.fp_columns += m->natts;
 
 	h = qs_fp_bytes(h, &m->heap, sizeof(Oid));
 	h = qs_fp_bytes(h, &m->mirror, sizeof(Oid));
@@ -2474,6 +2515,8 @@ qs_fp_mirror(QsMirror *m)
 		if (!m->subq_hashed)
 		{
 			char	   *s = nodeToString(m->subquery);
+
+			qs_work.nodes_serialized++;
 
 			m->subq_hash = qs_fp_str(QS_FP_INIT, s);
 			m->subq_hashed = true;
@@ -2642,7 +2685,11 @@ qs_copy_mirror(QsMirror *dst, QsMirror *src)
 		dst->joins = lappend(dst->joins, c);
 	}
 	dst->subquery = src->subquery ? copyObject(src->subquery) : NULL;
-	dst->subq_hashed = false;
+	/* the same subquery text, so the same hashes: what was computed for the source is not computed again */
+	dst->subq_hashed = src->subq_hashed;
+	dst->subq_hash = src->subq_hash;
+	dst->fp_valid = src->fp_valid;
+	dst->fp = src->fp;
 	dst->key = src->key;
 	dst->epoch = src->epoch;
 	MemoryContextSwitchTo(old);
@@ -4706,17 +4753,214 @@ qs_relids_walker(Node *node, void *context)
 
 static bool qs_subst_walker(Node *node, void *context);
 
+/* the whole mirror subquery, copied: the fallback when only some of its columns can be kept */
+static Query *
+qs_whole_subquery(Query *sq)
+{
+	qs_work.targets_copied += list_length(sq->targetList);
+	return copyObject(sq);
+}
+
+/*
+ * The Vars of one range table entry in a query tree: the ones that name it at each level (levelsup
+ * counts the subqueries between). With a map, they are renumbered instead of collected.
+ */
+typedef struct QsTrim
+{
+	int			rti;			/* the entry's index in the query that holds it */
+	int			levelsup;		/* query levels between the walk and that query */
+	int			natts;			/* the mirror subquery's width, for the renumbering */
+	Bitmapset  *attnos;			/* the columns read (collect mode) */
+	int		   *map;			/* old attno -> new attno (renumber mode) */
+	bool		unsafe;			/* a whole-row reference, or a kind of entry this does not follow */
+} QsTrim;
+
+/*
+ * One column reference to the mirror: collected (collect mode) or renumbered (map mode). A column
+ * outside the subquery's width, or one the map did not keep, makes the walk unsafe.
+ */
+static void
+qs_trim_attno(AttrNumber *attno, QsTrim *t)
+{
+	if (*attno <= 0 || *attno > t->natts)
+		t->unsafe = true;
+	else if (t->map != NULL)
+	{
+		if (t->map[*attno] <= 0)
+			t->unsafe = true;
+		else
+			*attno = t->map[*attno];
+	}
+	else
+		t->attnos = bms_add_member(t->attnos, *attno);
+}
+
+static bool
+qs_trim_walker(Node *node, void *context)
+{
+	QsTrim	   *t = (QsTrim *) context;
+
+	if (node == NULL)
+		return false;
+	if (IsA(node, Var))
+	{
+		Var		   *v = (Var *) node;
+
+		qs_work.vars_walked++;
+		if ((int) v->varlevelsup == t->levelsup)
+		{
+			/*
+			 * The Var's own column, and its syntactic one: a Var that reads the mirror through a join
+			 * has varno = the join and varnosyn = the mirror, so both are checked on their own.
+			 */
+			if (v->varno == t->rti)
+				qs_trim_attno(&v->varattno, t);
+			if (v->varnosyn == t->rti && v->varattnosyn > 0)
+				qs_trim_attno(&v->varattnosyn, t);
+		}
+		return false;
+	}
+	if (IsA(node, Query))
+	{
+		bool		r;
+
+		t->levelsup++;
+		r = query_tree_walker((Query *) node, qs_trim_walker, t, QTW_EXAMINE_RTES_BEFORE);
+		t->levelsup--;
+		return r;
+	}
+	if (IsA(node, RangeTblEntry))
+	{
+		/* range_table_walker has walked the entry's subquery, join aliases, functions and values */
+		RangeTblEntry *r = (RangeTblEntry *) node;
+
+		switch (r->rtekind)
+		{
+			case RTE_RELATION:
+				if (r->tablesample != NULL)
+					t->unsafe = true;
+				break;
+			case RTE_SUBQUERY:
+			case RTE_JOIN:
+			case RTE_FUNCTION:
+			case RTE_VALUES:
+			case RTE_CTE:
+			case RTE_NAMEDTUPLESTORE:
+			case RTE_RESULT:
+				break;
+			default:
+				t->unsafe = true;
+				break;
+		}
+		return false;
+	}
+	return expression_tree_walker(node, qs_trim_walker, t);
+}
+
+/*
+ * The subquery a mirror relation is replaced by, for the statement q that reads it at rti. Only the
+ * columns the statement reads are copied and kept (renumbered, with the Vars that read them): pg_duckdb
+ * writes this subquery into DuckDB's SQL each time the statement runs, and DuckDB binds all of it,
+ * so a thousand-column table cost milliseconds per statement. A statement that reads no column
+ * (count(*)) keeps the first. Any other shape, or a whole-row reference, takes the whole subquery.
+ */
+static Query *
+qs_mirror_subquery(QsMirror *m, Query *q, int rti, RangeTblEntry *rte)
+{
+	Query	   *sq = m->subquery;
+	QsTrim		t;
+	Query		shell;
+	Query	   *out;
+	ListCell   *lc;
+	List	   *eref_names = NIL;
+	int		   *map;
+	int			idx = 0;
+	int			n = 0;
+
+	if (m->joins != NIL || sq->targetList == NIL || list_length(sq->targetList) != m->natts ||
+		sq->distinctClause != NIL || sq->groupClause != NIL || sq->havingQual != NULL ||
+		sq->sortClause != NIL || sq->limitCount != NULL || sq->limitOffset != NULL ||
+		sq->setOperations != NULL || sq->hasAggs || sq->hasWindowFuncs || sq->hasTargetSRFs ||
+		sq->hasDistinctOn || sq->rowMarks != NIL || sq->commandType != CMD_SELECT ||
+		(rte->alias != NULL && rte->alias->colnames != NIL) ||
+		rte->eref == NULL || list_length(rte->eref->colnames) != m->natts)
+		return qs_whole_subquery(sq);
+
+	/*
+	 * A join of the statement names its inputs' columns by number (joinleftcols, joinrightcols,
+	 * joinaliasvars): a statement with a join keeps the whole subquery, so none of them is renumbered.
+	 */
+	foreach(lc, q->rtable)
+	{
+		if (((RangeTblEntry *) lfirst(lc))->rtekind == RTE_JOIN)
+			return qs_whole_subquery(sq);
+	}
+
+	memset(&t, 0, sizeof(t));
+	t.rti = rti;
+	t.natts = m->natts;
+	query_tree_walker(q, qs_trim_walker, &t, QTW_EXAMINE_RTES_BEFORE);
+	if (t.unsafe)
+		return qs_whole_subquery(sq);
+
+	/* old attno -> new attno for the columns read, in order; none read keeps the first */
+	map = palloc0(sizeof(int) * (m->natts + 1));
+	for (idx = 1; idx <= m->natts; idx++)
+		if (bms_is_member(idx, t.attnos))
+			map[idx] = ++n;
+	if (n == 0)
+		map[1] = ++n;
+
+	/* the same query without its target list, then the kept entries copied one by one */
+	shell = *sq;
+	shell.targetList = NIL;
+	out = copyObject(&shell);
+	idx = 0;
+	n = 0;
+	foreach(lc, sq->targetList)
+	{
+		TargetEntry *tle = lfirst_node(TargetEntry, lc);
+
+		idx++;
+		if (map[idx] > 0)
+		{
+			TargetEntry *ne = copyObject(tle);
+
+			ne->resno = ++n;
+			out->targetList = lappend(out->targetList, ne);
+			eref_names = lappend(eref_names, copyObject(list_nth(rte->eref->colnames, idx - 1)));
+		}
+	}
+
+	t.map = map;
+	t.levelsup = 0;
+	t.unsafe = false;
+	query_tree_walker(q, qs_trim_walker, &t, QTW_EXAMINE_RTES_BEFORE);
+	if (t.unsafe)
+		elog(ERROR, "quicksilver: a mirror column reference changed between the scans of one statement");
+	{
+		Alias	   *a = copyObject(rte->eref);
+
+		a->colnames = eref_names;
+		rte->eref = a;
+	}
+	qs_work.targets_copied += n;
+	return out;
+}
+
 static void
 qs_subst_query(Query *q, QsSubst *s)
 {
 	ListCell   *lc;
 	List	   *perminfos = NIL;
+	int			rti = 0;
 
 	foreach(lc, q->rtable)
 	{
 		RangeTblEntry *rte = lfirst_node(RangeTblEntry, lc);
 		QsMirror   *m;
 
+		rti++;
 		if (rte->rtekind == RTE_RELATION)
 		{
 			m = qs_mirror_lookup(rte->relid);
@@ -4726,7 +4970,7 @@ qs_subst_query(Query *q, QsSubst *s)
 				return;
 			}
 			rte->rtekind = RTE_SUBQUERY;
-			rte->subquery = copyObject(m->subquery);
+			rte->subquery = qs_mirror_subquery(m, q, rti, rte);
 			/*
 			 * The companions follow the heap's columns in the subquery, so they
 			 * are named after them here: whatever reads the alias list by
@@ -6171,6 +6415,7 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 	List	   *join_used = NIL;
 
 	detail[0] = '\0';
+	memset(&qs_work, 0, sizeof(qs_work));
 	qs_cost(heap, &cost);
 
 #define QS_HEAP(reason, det, constructs) \
@@ -7297,6 +7542,19 @@ qs_last_decision_impl(PG_FUNCTION_ARGS)
 	values[6] = Float8GetDatum(qs_last.rows);
 	tuplestore_putvalues(rsinfo->setResult, rsinfo->setDesc, values, nulls);
 	PG_RETURN_VOID();
+}
+
+/* quicksilver.decision_work(): what the last routing decision of this session did (see QsWork) */
+Datum
+qs_decision_work(PG_FUNCTION_ARGS)
+{
+	char		buf[256];
+
+	snprintf(buf, sizeof(buf),
+			 "{\"targets_copied\": %lld, \"fingerprint_columns\": %lld, \"nodes_serialized\": %lld, \"vars_walked\": %lld}",
+			 (long long) qs_work.targets_copied, (long long) qs_work.fp_columns,
+			 (long long) qs_work.nodes_serialized, (long long) qs_work.vars_walked);
+	return DirectFunctionCall1(jsonb_in, CStringGetDatum(buf));
 }
 
 static Datum qs_forget_last_impl(PG_FUNCTION_ARGS);

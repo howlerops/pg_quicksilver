@@ -206,7 +206,7 @@ SET quicksilver.fallback = off;
 SELECT sum(a) FROM qt.e;
 ERROR:  (PGDuckDB/Duckdb_ExecCustomScan_Cpp) Conversion Error: Could not convert string '20x' to INT32
 
-LINE 1: ...(a) AS sum FROM (SELECT m.id, m.a FROM (SELECT (r.id)::integer AS id, (r.a)::integer AS a FROM system.main.query(' SELECT...
+LINE 1: ...(a) AS sum FROM (SELECT m.a FROM (SELECT (r.id)::integer AS id, (r.a)::integer AS a FROM system.main.query(' SELECT id...
                                                                         ^^^^^^^^^
 RESET quicksilver.fallback;
 -- ---------------------------------------------------------------- a cancel is not an error to answer from the heap
