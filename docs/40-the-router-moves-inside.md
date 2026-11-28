@@ -442,9 +442,14 @@ constants.
 
 Each routed backend keeps a DuckDB instance, and that instance grows with the lake
 statements it runs (pg_duckdb 1.2.2, DuckLake reads; the router does not cause the
-growth, and an unrouted read grows the same way). The extension cannot recycle it, since
-pg_duckdb accepts `CALL duckdb.recycle_ddb()` only at top level. The numbers, the frames
-and the sizing advice are in docs/16, "Memory in each routed backend".
+growth, and an unrouted read grows the same way). The router replaces the instance itself:
+`quicksilver.recycle_after_statements` (default 5000) and `quicksilver.recycle_above_mb`
+(default 5) make it due, and it is replaced at the start of the next top-level SELECT
+outside a transaction block, as is an instance left dirty by a routed read that an error
+cut short. The application needs no `CALL`; a manual `CALL duckdb.recycle_ddb()` between
+statements still works. The growth itself is pg_duckdb's. The numbers, the measured
+recycling and the sizing advice are in docs/16, "Memory in each routed backend", and the
+upstream reproduction is in bench/upstream/ducklake-read-leak/README.md.
 
 ## Clients
 
