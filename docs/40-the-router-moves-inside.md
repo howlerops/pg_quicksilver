@@ -451,6 +451,20 @@ statements still works. The growth itself is pg_duckdb's. The numbers, the measu
 recycling and the sizing advice are in docs/16, "Memory in each routed backend", and the
 upstream reproduction is in bench/upstream/ducklake-read-leak/README.md.
 
+### What a wide table costs a routed statement
+
+pg_duckdb writes the mirror subquery into DuckDB's SQL each time a routed statement runs,
+and DuckDB binds all of it, so the cost of a routed statement grew with the table's width
+whatever the statement read. The router now keeps only the columns the statement reads in
+that subquery (a statement that reads none, such as `count(*)`, keeps the first), and
+computes an entry's fingerprint once per build, not once per decision.
+`quicksilver.decision_work()` reports what the last decision copied, fingerprinted and
+walked; the `trim` regression test holds it to the columns read. Three shapes keep the
+whole subquery: a statement with an explicit `JOIN` (a join names its inputs' columns by
+number), a table with join-domain companions, and a whole-row reference. So the gain is
+on single-table statements and comma joins; a routed `JOIN` over a very wide table still
+pays for the width.
+
 ## Clients
 
 | | |

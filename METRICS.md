@@ -138,6 +138,9 @@ and read before replay reaches S, live (the rule is unit-tested only); `recovery
 promoted node's refusal reason, live; the two-sidecar join case; the 10,000,000-order headline; the
 `fv_bench` suite.
 
+Measured since (section 0.2 and `bench/owed_live_2026-11-28/`): the `kill -9` during a hold, the promoted
+node's refusal, and the 10,000,000-order headline. The two-sidecar join case is still not run live.
+
 ### 0.2 The owed live validations, 2026-11-28 (A: headline, B: kill -9 in a hold, C: promotion)
 
 Branch `claude/busy-wozniak-0k5d5n` at `4a99c0f`. pg_quicksilver built from that tree against the patched
@@ -554,6 +557,10 @@ two are not the same experiment.
 - **The initial sync time is "start to ready"**, and readiness is judged on the lag inside the SLO, not on
   byte-level catch-up.
 - **Part 1 scenario i's second half, and the join-domain wrong answer of finding 7, are open.**
+  Later note: the registry fight behind finding 7 is fixed (a sidecar writes the registry only when it
+  changes and never deletes a row for a table it does not mirror; see the join domain registry entry
+  above). The wrong answer has not been seen since, but two sidecars with different table lists have not
+  been run again live, so that exact scenario is unverified, not proven.
 
 
 ---
