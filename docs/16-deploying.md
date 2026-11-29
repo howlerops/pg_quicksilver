@@ -191,7 +191,8 @@ findings are enforced rather than documented:
 Also rejected by `Validate`: unknown parameters (a misspelled `tabels:` otherwise
 yields a mirror that mirrors nothing, silently), single-instance clusters, a pinned
 `wal_level` that conflicts with `logical`, changes to `ingest`, `mirrorPath` or
-`database` on a running cluster, and tables without a single-column primary key.
+`database` on a running cluster. (A table needs a primary key; a composite one is
+mirrored, see "Primary keys" below.)
 
 **None of this is refused at admission.** CloudNativePG's webhook never calls a
 plugin's `ValidateClusterCreate` or `ValidateClusterChange`: there is no caller
@@ -922,6 +923,55 @@ memory at its peak, on top of its ordinary per-connection memory, and do not cou
 backends' DuckDB memory as shared with each other. A pool that keeps many backends
 warm multiplies that figure by the number of backends. These figures come from one
 pg_duckdb build and have not been measured on a newer pg_duckdb or DuckDB.
+
+### Primary keys
+
+A mirrored table needs a primary key. A composite key is supported: the sidecar keys the
+table by all the key's columns, in key order, each member encoded with its length so that
+no two distinct tuples collide. The members may be of any type a single-column key may be,
+except boolean, which is refused by name for a composite key. A table with a single-column
+key keeps the format and code path it had; an existing mirror opens without a new
+snapshot. A composite key costs a little more memory per row (measured once each at
+1,000,000 rows on a loaded machine: about 88 bytes for a `bigint` key, 92 for
+`(bigint, int)`, 106 for `(uuid, int)`). `ALTER TABLE` changing a table's primary key is
+not handled. `qs-verify` compares heap and mirror by the primary key.
+
+### Upgrading the allowlist
+
+`quicksilver.allowlist` is seeded when the extension is created. A newer library in a
+database created by an older one keeps the older rows: constructs added since stay on the
+heap, which is safe and silent. There is no upgrade script yet. Until there is, either
+recreate the extension (`DROP EXTENSION pg_quicksilver CASCADE; CREATE EXTENSION
+pg_quicksilver;` on the primary with the sidecar stopped: the sidecar registers its
+mirrors again when it starts) or insert the new rows from `pg_quicksilver--0.1.sql` by
+hand. `quicksilver.unsafe_constructs('<statement>')` lists every construct that keeps a
+statement on the heap.
+
+### Before the base backup
+
+Run the harness's `duckdb.install_extension` step on the primary before a standby's base
+backup is taken. A standby built without it reports "lake is not attached on this node"
+("Loading external extensions is disabled"), the sidecar logs "could not install a DuckDB
+extension", and every read stays on the heap. That is fail-closed, and easy to miss.
+
+### A busy primary
+
+Freshness is strict by default: a statement is routed only if its mirror has reached what
+the statement can see. While a primary takes steady writes that is rarely true for the
+tables being written, so a dashboard on a busy primary needs `quicksilver.max_lag` (how
+much WAL a routed answer may be behind) or stays on the heap. Measured at 2,000
+transactions a second with `max_lag = '16MB'` on a constantly written table: 53% of reads
+answered by the mirror, a median of 1 s and at most 3.6 s behind. A table nobody writes
+to is reported fresh as far as the sidecar has applied (docs/40, "A table nobody writes to
+no longer looks stale"), so a join to a lookup table no longer needs a large `max_lag`.
+
+The sidecar sizes its work from its memory limit (`GOMEMLIMIT`, which the plugin sets to
+80% of `sidecarMemory`). At the 1Gi default and 2,000 transactions a second on 4.7M rows
+its resident memory peaked at 649 MB, during catch-up after a two-minute outage; run with
+no limit it uses what the machine has, which is how 1.9 GB was once measured.
+
+The first routed statement on a new connection pays for DuckDB starting in that backend
+(about a second on a loaded machine). Use a connection pool.
 
 ## Verifying the mirror
 
