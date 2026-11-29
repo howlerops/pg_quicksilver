@@ -82,7 +82,7 @@ SQL
 
 mkdir -p "$BASE/sql"
 cp "$REPO/go/cmd/qs-router/validate/seed.sql" "$REPO"/bench/exactness/{schema,data,data_special}.sql "$HERE/../types.sql" \
-   "$REPO/bench/engine_compare/four_engines/scripts/load.sql" "$BASE/sql/"
+   "$REPO/bench/engine_compare/four_engines/scripts/load.sql" "$HERE/join_tables.sql" "$HERE/composite_tables.sql" "$BASE/sql/"
 chown -R postgres:postgres "$BASE/sql"
 DATASET=${DATASET:-seed}
 if [ "$DATASET" = bench ]; then
@@ -105,10 +105,11 @@ su postgres -c "$PG/pg_ctl -D $BASE/standby -l $BASE/standby.log -w start" >/dev
 ( cd "$REPO/go" && go build -o "$BASE/qs-mirror" ./cmd/qs-mirror && go build -o "$BASE/qs-query" ./cmd/qs-query && go build -o "$BASE/qs-verify" ./cmd/qs-verify ) || die build
 chown -R postgres:postgres "$BASE"
 if [ "${JOIN_DOMAINS:-off}" = on ]; then
-  su postgres -c "PGOPTIONS='-c search_path=ex' $PG/psql -X -h /tmp -p $PPORT -U postgres -d $DB -q -v ON_ERROR_STOP=1 -f $HERE/join_tables.sql" || die "ex join tables"
+  su postgres -c "PGOPTIONS='-c search_path=ex' $PG/psql -X -h /tmp -p $PPORT -U postgres -d $DB -q -v ON_ERROR_STOP=1 -f $BASE/sql/join_tables.sql" || die "ex join tables"
 fi
 # composite-key tables (composite.py, composite.sql): mirrored like the rest
-psqf -f "$HERE/composite_tables.sql" || die "composite tables"
+# read from $BASE/sql: the postgres user cannot read a checkout it does not own
+psqf -f "$BASE/sql/composite_tables.sql" || die "composite tables"
 "$HERE/sidecar.sh" start || die "sidecar never ready"
 # The tricky rows arrive over the replication stream, as in bench/exactness.
 [ "$DATASET" = bench ] || su postgres -c "PGOPTIONS='-c search_path=ex' $PG/psql -X -h /tmp -p $PPORT -U postgres -d $DB -q -v ON_ERROR_STOP=1 -f $BASE/sql/data_special.sql" || die "ex special"
