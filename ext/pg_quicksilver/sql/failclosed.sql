@@ -8,8 +8,8 @@ SET search_path = public;
 -- runs and put back at the end, so that it goes on testing the same thing
 -- however long the list grows.
 CREATE TABLE public.qs_regress_widened AS
-  SELECT * FROM quicksilver.allowlist WHERE verified_by LIKE 'validate/widen.py%';
-DELETE FROM quicksilver.allowlist WHERE verified_by LIKE 'validate/widen.py%';
+  SELECT * FROM quicksilver.allowlist WHERE verified_by LIKE 'validate/widen.py%' OR verified_by LIKE 'validate/covstruct%';
+DELETE FROM quicksilver.allowlist WHERE verified_by LIKE 'validate/widen.py%' OR verified_by LIKE 'validate/covstruct%';
 SET client_min_messages = warning;
 CREATE SCHEMA qt;
 CREATE SCHEMA qtm;

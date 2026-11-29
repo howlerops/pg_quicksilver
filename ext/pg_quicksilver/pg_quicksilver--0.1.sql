@@ -391,6 +391,42 @@ INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verifie
   ('window', 'row_number()', 'none', '{}', 'validate/widen.py: 4 statements routed and identical, both locales');
 -- END widened by validate/widen.py
 
+-- Non-recursive common table expressions. The walk (qs_walk_query) checks every
+-- CTE body with the same allowlist as the rest of the statement, and the
+-- substitution walk reaches CTE bodies too, so a CTE over a mirror is read from
+-- the mirror. A recursive CTE stays refused ('recursive_cte' is not on the list),
+-- and so does a data-modifying one (modifying_cte). Materialization is the same
+-- for the same deterministic rows, whichever way either engine chooses.
+-- sql/cte.sql, and validate/equality.py over the corpus.
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('feature', 'cte', 'none', '{}', 'validate/covstruct: sql/cte.sql; CTE shapes heap = mirror');
+
+-- DISTINCT aggregates: count(DISTINCT x), sum(DISTINCT x). The walk checks the equality operator of the
+-- argument (qs_check_sortgroup), so an argument whose equality is not on the list is still refused, and
+-- a nondeterministic collation is refused there too. The DuckDB and PostgreSQL equalities agree on every
+-- type the list holds (byte equality for text under a deterministic collation). sql/aggdistinct.sql.
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('feature', 'agg_distinct', 'none', '{}', 'validate/covstruct: sql/aggdistinct.sql; DISTINCT aggregates heap = mirror');
+
+-- uuid ordering: DuckDB orders UUIDs as PostgreSQL does, byte by byte (the top bit is flipped in DuckDB's
+-- representation, which makes the signed comparison the unsigned one). Checked over 85,542 values covering
+-- every first two bytes: validate/covstruct/uuid_order.py (same full order, same comparisons). sql/uuidcmp.sql.
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('operator', '<(uuid,uuid)', 'none', '{cmp}', 'validate/covstruct: sql/uuidcmp.sql; uuid_order.py'),
+  ('operator', '<=(uuid,uuid)', 'none', '{cmp}', 'validate/covstruct: sql/uuidcmp.sql; uuid_order.py'),
+  ('operator', '>(uuid,uuid)', 'none', '{cmp}', 'validate/covstruct: sql/uuidcmp.sql; uuid_order.py'),
+  ('operator', '>=(uuid,uuid)', 'none', '{cmp}', 'validate/covstruct: sql/uuidcmp.sql; uuid_order.py');
+
+-- width_bucket(double precision, ...): DuckDB has no such function, so the router writes it out as the
+-- expression PostgreSQL computes (qs_bucket_case), and admits the call only where that expression is exact
+-- and PostgreSQL raises no error (qs_check_bucket: an integer operand converted to double precision, integral
+-- bounds below 2^31 that differ, a count from 1 to 2^20). float8(integer) is the implicit conversion of the
+-- operand: exact for every integer. sql/widthbucket.sql.
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('function', 'float8(integer)', 'none', '{}', 'validate/covstruct: sql/widthbucket.sql; int4 to double is exact'),
+  ('function', 'width_bucket(double precision,double precision,double precision,integer)', 'none', '{bucket}',
+   'validate/covstruct: sql/widthbucket.sql; rewritten as the PostgreSQL expression');
+
 -- date_trunc(text, timestamptz) reads the session TimeZone (STABLE). Admitted
 -- only with a unit proven in the function walk (qs_unit_proven), and only in a
 -- zone the 'timezone' rows below admit (qs_zone_ok). validate/tz_check.py.

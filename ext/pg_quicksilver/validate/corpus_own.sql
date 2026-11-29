@@ -302,3 +302,67 @@ SELECT id, vc FROM t_str WHERE vc = 'User 4  ' ORDER BY id;
 SELECT count(*) FROM t_str WHERE ch = 'naïve' OR ch = 'naive';
 -- @id char-024
 SELECT id, ch FROM t_str WHERE ch LIKE 'a%' ORDER BY id;
+
+-- Common table expressions (feature cte): non-recursive, read once and twice, over the 1M-row and exactness tables
+-- @id own-cte-001
+WITH c AS (SELECT customer_id, count(*) AS n, sum(amount) AS s FROM public.orders GROUP BY customer_id) SELECT count(*), sum(n) FROM c;
+-- @id own-cte-002
+WITH c AS (SELECT cust_id, count(*) AS n FROM ex.orders GROUP BY cust_id) SELECT c.n, count(*) FROM c GROUP BY c.n ORDER BY c.n;
+-- @id own-cte-003
+WITH c AS (SELECT id FROM ex.customers WHERE tier IS NOT NULL) SELECT count(*) FROM ex.orders o JOIN c ON c.id = o.cust_id;
+-- @id own-cte-004
+WITH a AS (SELECT id, qty FROM ex.orders), b AS (SELECT qty, count(*) AS n FROM a GROUP BY qty) SELECT qty IS NULL, sum(n) FROM b GROUP BY 1 ORDER BY 1;
+-- @id own-cte-005
+WITH c AS MATERIALIZED (SELECT id, u FROM ex.t_str) SELECT count(*), count(u) FROM c WHERE id > 100;
+-- @id own-cte-006
+SELECT count(*) FROM ex.t_num t WHERE t.id IN (WITH x AS (SELECT id FROM ex.t_num WHERE i > 0) SELECT id FROM x);
+-- @id own-cte-007
+WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 20) SELECT count(*), sum(n) FROM r, ex.customers c WHERE c.id = 1;
+
+-- DISTINCT aggregates (feature agg_distinct): integers, bigint, numeric, uuid, dates, timestamps, text, booleans
+-- @id own-dist-001
+SELECT count(DISTINCT customer_id), count(DISTINCT status), count(DISTINCT created_at) FROM public.orders;
+-- @id own-dist-002
+SELECT sum(DISTINCT amount), count(DISTINCT amount), count(DISTINCT note) FROM public.orders;
+-- @id own-dist-003
+SELECT status, count(DISTINCT customer_id) FROM public.orders GROUP BY status ORDER BY status;
+-- @id own-dist-004
+SELECT count(DISTINCT cust_id), sum(DISTINCT qty), count(DISTINCT placed), count(DISTINCT note) FROM ex.orders;
+-- @id own-dist-005
+SELECT count(DISTINCT n), sum(DISTINCT i), count(DISTINCT bi), count(DISTINCT b), sum(DISTINCT si) FROM ex.t_num;
+-- @id own-dist-006
+SELECT count(DISTINCT u), count(DISTINCT t), count(DISTINCT e) FROM ex.t_str;
+-- @id own-dist-007
+SELECT count(DISTINCT d), count(DISTINCT ts), count(DISTINCT tz) FROM ex.t_time;
+
+-- uuid ordering (operators < <= > >= and ORDER BY on uuid): every value of ex.t_str's u column in order
+-- @id own-uuid-001
+SELECT id, u FROM ex.t_str ORDER BY u, id;
+-- @id own-uuid-002
+SELECT count(*) FROM ex.t_str WHERE u < 'c0000000-0000-0000-0000-000000000000';
+-- @id own-uuid-003
+SELECT count(*) FROM ex.t_str WHERE u >= '40000000-0000-0000-0000-000000000000' AND u <= 'a0000000-0000-0000-0000-000000000000';
+-- @id own-uuid-004
+SELECT id, u FROM ex.t_str WHERE u > 'ffffff00-0000-0000-0000-000000000000' ORDER BY u DESC, id LIMIT 20;
+
+-- width_bucket (double precision of an integer; integral bounds; count 1..2^20): histograms over the tables
+-- @id own-wb-001
+SELECT width_bucket(customer_id, 0, 10001, 20) AS b, count(*), sum(customer_id) FROM public.orders GROUP BY 1 ORDER BY 1;
+-- @id own-wb-002
+SELECT width_bucket(i, -1000, 1000, 7) AS b, count(*), sum(id) FROM ex.t_num GROUP BY 1 ORDER BY 1 NULLS LAST;
+-- @id own-wb-003
+SELECT width_bucket(qty, 100, 0, 5) AS b, count(*) FROM ex.orders GROUP BY 1 ORDER BY 1 NULLS LAST;
+-- @id own-wb-004
+SELECT id, width_bucket(i, 0, 1, 1), width_bucket(i, 2147483647, -2147483647, 1048576) FROM ex.t_num WHERE id <= 20 ORDER BY id;
+
+-- must stay on the heap: a numeric operand, a bigint operand, a float operand
+-- @id own-heap-wb-001
+SELECT width_bucket(amount, 0, 1000, 10), count(*) FROM public.orders GROUP BY 1 ORDER BY 1;
+-- @id own-heap-wb-002
+SELECT width_bucket(bi, 0, 1000, 10), count(*) FROM ex.t_num GROUP BY 1 ORDER BY 1;
+-- @id own-heap-wb-003
+SELECT width_bucket(d, 0, 1000, 10), count(*) FROM ex.t_num GROUP BY 1 ORDER BY 1;
+-- @id own-heap-dist-001
+SELECT count(DISTINCT iv) FROM ex.t_time;
+-- @id own-heap-dist-002
+SELECT count(DISTINCT ip) FROM ex.t_str;

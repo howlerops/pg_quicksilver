@@ -16,6 +16,7 @@
 
 #include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef __GLIBC__
@@ -58,6 +59,7 @@
 #include "optimizer/optimizer.h"
 #include "optimizer/planner.h"
 #include "parser/parse_func.h"
+#include "parser/parse_oper.h"
 #include "parser/parse_relation.h"
 #include "parser/parsetree.h"
 #include "storage/condition_variable.h"
@@ -398,6 +400,7 @@ typedef struct QsAllowEntry
 	bool		errors;			/* PostgreSQL can raise an error from it that the mirror may never evaluate */
 	bool		zone;			/* function: its result depends on the session TimeZone; see qs_check_zone */
 	bool		constpos;		/* function: exact only with constant positions (substring) */
+	bool		bucket;			/* function: width_bucket over integer constants; see qs_check_bucket */
 } QsAllowEntry;
 
 typedef struct QsNameEntry
@@ -744,6 +747,7 @@ typedef struct QsWalk
 	Bitmapset  *params;
 	bool		zone_used;		/* a time-zone dependent function is in the statement */
 	bool		zone_hour;	/* ... and one of them truncates to the hour */
+	bool		bucket_used;	/* a width_bucket is in the statement: qs_bucket_mutator rewrites it */
 } QsWalk;
 
 static void
@@ -1046,6 +1050,7 @@ qs_load_allowlist(Snapshot snap)
 		e->errors = qs_array_has(slot, 5, "errors");
 		e->zone = qs_array_has(slot, 5, "zone");
 		e->constpos = qs_array_has(slot, 5, "constpos");
+		e->bucket = qs_array_has(slot, 5, "bucket");
 	}
 done:
 	ExecDropSingleTupleTableSlot(slot);
@@ -2615,6 +2620,8 @@ qs_mirror_key_now(void)
 			h = qs_fp_bytes(h, &e->cmp_only, sizeof(bool));
 			h = qs_fp_bytes(h, &e->errors, sizeof(bool));
 			h = qs_fp_bytes(h, &e->zone, sizeof(bool));
+			h = qs_fp_bytes(h, &e->bucket, sizeof(bool));
+			h = qs_fp_bytes(h, &e->constpos, sizeof(bool));
 			sum += h;
 		}
 	}
@@ -3283,6 +3290,204 @@ qs_zone_check(int flags, char *why, size_t whylen)
 }
 
 /*
+ * width_bucket(operand, bound1, bound2, count) on double precision. DuckDB has no such function, so the
+ * router writes it out (qs_bucket_case) as the expression PostgreSQL computes, and admits it only where that
+ * expression is exact and PostgreSQL raises no error: the operand is an integer converted to double
+ * precision (never NaN or infinite, and exact), the bounds are integral constants below 2^31 in
+ * magnitude and differ, and the count is an integer constant from 1 to 2^20. Then every product and
+ * difference is an integer below 2^53, and the one division is correctly rounded in both engines, so the
+ * floor of the quotient is the same. Anything else stays on the heap.
+ */
+static bool
+qs_bucket_bound(Node *n, double *out)
+{
+	Const	   *c;
+	double		v;
+
+	/* a literal integer is converted to double precision at parse time: float8(integer) of a constant */
+	if (IsA(n, FuncExpr) && ((FuncExpr *) n)->funcformat == COERCE_IMPLICIT_CAST &&
+		((FuncExpr *) n)->funcresulttype == FLOAT8OID && list_length(((FuncExpr *) n)->args) == 1 &&
+		IsA(linitial(((FuncExpr *) n)->args), Const))
+	{
+		Const	   *ic = (Const *) linitial(((FuncExpr *) n)->args);
+
+		if (ic->constisnull || (ic->consttype != INT4OID && ic->consttype != INT2OID))
+			return false;
+		v = ic->consttype == INT4OID ? (double) DatumGetInt32(ic->constvalue) :
+			(double) DatumGetInt16(ic->constvalue);
+	}
+	else
+	{
+		if (!IsA(n, Const))
+			return false;
+		c = (Const *) n;
+		if (c->constisnull || c->consttype != FLOAT8OID)
+			return false;
+		v = DatumGetFloat8(c->constvalue);
+	}
+	if (v != floor(v) || fabs(v) >= 2147483648.0)	/* also false for NaN and infinities */
+		return false;
+	*out = v;
+	return true;
+}
+
+static bool
+qs_bucket_count(Node *n, int32 *out)
+{
+	Const	   *c;
+
+	if (!IsA(n, Const))
+		return false;
+	c = (Const *) n;
+	if (c->constisnull || c->consttype != INT4OID)
+		return false;
+	*out = DatumGetInt32(c->constvalue);
+	return *out >= 1 && *out <= 1048576;
+}
+
+static bool
+qs_bucket_operand_ok(Node *op)
+{
+	FuncExpr   *f;
+
+	if (!IsA(op, FuncExpr))
+		return false;
+	f = (FuncExpr *) op;
+	return f->funcformat == COERCE_IMPLICIT_CAST && f->funcresulttype == FLOAT8OID &&
+		list_length(f->args) == 1 &&
+		(exprType(linitial(f->args)) == INT2OID || exprType(linitial(f->args)) == INT4OID);
+}
+
+static void
+qs_check_bucket(QsWalk *w, FuncExpr *f, const char *name)
+{
+	double		x1 = 0;
+	double		x2 = 0;
+	int32		k = 0;
+	const char *why = NULL;
+
+	if (list_length(f->args) != 4)
+		why = "width_bucket takes four arguments";
+	else if (!qs_bucket_operand_ok(linitial(f->args)) && !qs_bucket_bound(linitial(f->args), &x1))
+		why = "the operand must be an integer converted to double precision, or an integral constant";
+	else if (!qs_bucket_bound(lsecond(f->args), &x1) || !qs_bucket_bound(lthird(f->args), &x2))
+		why = "the bounds must be integral constants of magnitude below 2^31";
+	else if (x1 == x2)
+		why = "the bounds must differ: PostgreSQL raises an error when they are equal";
+	else if (!qs_bucket_count(lfourth(f->args), &k))
+		why = "the count must be an integer constant from 1 to 2^20";
+	if (why != NULL)
+		qs_add(w, "function", name, why);
+}
+
+static Const *
+qs_int4_const(int32 v)
+{
+	return makeConst(INT4OID, -1, InvalidOid, sizeof(int32), Int32GetDatum(v), false, true);
+}
+
+static Node *
+qs_op2(const char *op, Node *l, Node *r)
+{
+	return (Node *) make_op(NULL, list_make1(makeString(pstrdup(op))), l, r, NULL, -1);
+}
+
+/* the expression PostgreSQL's width_bucket computes, for a call qs_check_bucket admitted */
+static Node *
+qs_bucket_case(FuncExpr *f)
+{
+	Node	   *op = linitial(f->args);
+	Node	   *b1;
+	Node	   *b2;
+	Const	   *cnt = (Const *) lfourth(f->args);
+	double		x1 = 0;
+	double		x2 = 0;
+	bool		up;
+	int32		k = DatumGetInt32(cnt->constvalue);
+
+	Node	   *dk;
+	Node	   *lo;
+	Node	   *hi;
+	Node	   *quot;
+	Node	   *fl;
+	Node	   *idx;
+	CaseExpr   *ce = makeNode(CaseExpr);
+	CaseWhen   *w1 = makeNode(CaseWhen);
+	CaseWhen   *w2 = makeNode(CaseWhen);
+	Oid			floorargs[1] = {FLOAT8OID};
+	Oid			floorfn;
+	Oid			int4fn;
+
+	/* qs_check_bucket admitted these: integral values, unequal; the constants are rebuilt as float8 */
+	(void) qs_bucket_bound(lsecond(f->args), &x1);
+	(void) qs_bucket_bound(lthird(f->args), &x2);
+	up = x1 < x2;
+	b1 = (Node *) makeConst(FLOAT8OID, -1, InvalidOid, sizeof(float8), Float8GetDatum(x1), false, FLOAT8PASSBYVAL);
+	b2 = (Node *) makeConst(FLOAT8OID, -1, InvalidOid, sizeof(float8), Float8GetDatum(x2), false, FLOAT8PASSBYVAL);
+	dk = (Node *) makeConst(FLOAT8OID, -1, InvalidOid, sizeof(float8), Float8GetDatum((float8) k), false,
+							FLOAT8PASSBYVAL);
+	/*
+	 * PostgreSQL: dcount * (operand - bound1) / (bound2 - bound1) for bound1 < bound2, and
+	 * dcount * (bound1 - operand) / (bound1 - bound2) when reversed; floor, then the bucket.
+	 */
+	if (up)
+	{
+		lo = qs_op2("<", copyObject(op), (Node *) copyObject(b1));
+		hi = qs_op2(">=", copyObject(op), (Node *) copyObject(b2));
+		quot = qs_op2("/",
+					  qs_op2("*", copyObject(dk), qs_op2("-", copyObject(op), (Node *) copyObject(b1))),
+					  qs_op2("-", (Node *) copyObject(b2), (Node *) copyObject(b1)));
+	}
+	else
+	{
+		lo = qs_op2(">", copyObject(op), (Node *) copyObject(b1));
+		hi = qs_op2("<=", copyObject(op), (Node *) copyObject(b2));
+		quot = qs_op2("/",
+					  qs_op2("*", copyObject(dk), qs_op2("-", (Node *) copyObject(b1), copyObject(op))),
+					  qs_op2("-", (Node *) copyObject(b1), (Node *) copyObject(b2)));
+	}
+	floorfn = LookupFuncName(list_make2(makeString("pg_catalog"), makeString("floor")), 1, floorargs, false);
+	fl = (Node *) makeFuncExpr(floorfn, FLOAT8OID, list_make1(quot), InvalidOid, InvalidOid,
+							   COERCE_EXPLICIT_CALL);
+	int4fn = LookupFuncName(list_make2(makeString("pg_catalog"), makeString("int4")), 1, floorargs, false);
+	fl = (Node *) makeFuncExpr(int4fn, INT4OID, list_make1(fl), InvalidOid, InvalidOid, COERCE_EXPLICIT_CAST);
+	idx = qs_op2("+", fl, (Node *) qs_int4_const(1));
+
+	w1->expr = (Expr *) lo;
+	w1->result = (Expr *) qs_int4_const(0);
+	w1->location = -1;
+	w2->expr = (Expr *) hi;
+	w2->result = (Expr *) qs_int4_const(k + 1);
+	w2->location = -1;
+	ce->casetype = INT4OID;
+	ce->casecollid = InvalidOid;
+	ce->arg = NULL;
+	ce->args = list_make2(w1, w2);
+	ce->defresult = (Expr *) idx;
+	ce->location = -1;
+	return (Node *) ce;
+}
+
+/* replaces each width_bucket that qs_check_bucket admitted; the rest of the tree is copied as it is */
+static Node *
+qs_bucket_mutator(Node *node, void *context)
+{
+	if (node == NULL)
+		return NULL;
+	if (IsA(node, FuncExpr))
+	{
+		FuncExpr   *f = (FuncExpr *) node;
+		QsAllowEntry *e = qs_allow_lookup(QA_FUNC, f->funcid, InvalidOid);
+
+		if (e && e->bucket)
+			return qs_bucket_case(f);
+	}
+	if (IsA(node, Query))
+		return (Node *) query_tree_mutator((Query *) node, qs_bucket_mutator, context, 0);
+	return expression_tree_mutator(node, qs_bucket_mutator, context);
+}
+
+/*
  * ORDER BY / GROUP BY / DISTINCT / PARTITION BY items */
 static void
 qs_check_sortgroup(QsWalk *w, List *clauses, List *tlist, bool ordering, bool equality)
@@ -3577,6 +3782,11 @@ qs_expr_walker(Node *node, void *context)
 				qs_check_func(w, QA_FUNC, f->funcid, f->inputcollid);
 				if (e && e->zone)
 					qs_check_zone(w, f, format_procedure_extended(f->funcid, FORMAT_PROC_FORCE_QUALIFY));
+				if (e && e->bucket)
+				{
+					w->bucket_used = true;
+					qs_check_bucket(w, f, format_procedure_extended(f->funcid, FORMAT_PROC_FORCE_QUALIFY));
+				}
 				if (e && e->cmp_only)
 					qs_add(w, "function", format_procedure_extended(f->funcid, FORMAT_PROC_FORCE_QUALIFY),
 						   "exact only as the operand of a comparison");
@@ -6794,6 +7004,8 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 				 bname ? bname : "?");
 		QS_HEAP(QR_NOT_MIRRORED, detail, NIL);
 	}
+	if (!subst.failed && w.bucket_used)
+		mq = (Query *) qs_bucket_mutator((Node *) mq, NULL);
 	if (!subst.failed && join_cands != NIL)
 		join_rewrites = qs_join_apply(join_cands, &join_used);
 	if (!subst.failed && w.has_extern_param)

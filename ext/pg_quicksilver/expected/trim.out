@@ -459,9 +459,9 @@ SET quicksilver.route = mirror;
 (1 row)
 
 SELECT 'cte w500' AS shape, side, reason FROM quicksilver.last_decision();
-  shape   | side |             reason             
-----------+------+--------------------------------
- cte w500 | heap | construct not on the allowlist
+  shape   |  side  | reason 
+----------+--------+--------
+ cte w500 | mirror | routed
 (1 row)
 
 -- shape 18
