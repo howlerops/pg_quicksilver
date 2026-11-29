@@ -204,27 +204,27 @@ SELECT b, id::text FROM qt.h WHERE id = 1;
 
 -- the session: clock, time zone, settings
 SELECT b FROM qt.h WHERE ts < now() AND id = 1;
-  b   
-------
- heap
+   b    
+--------
+ mirror
 (1 row)
 
 :last
- side |             reason             |          detail           
-------+--------------------------------+---------------------------
- heap | construct not on the allowlist | function pg_catalog.now()
+  side  | reason |           detail           
+--------+--------+----------------------------
+ mirror | routed | quicksilver.route = mirror
 (1 row)
 
 SELECT b, current_date > '2000-01-01' FROM qt.h WHERE id = 1;
-  b   | ?column? 
-------+----------
- heap | t
+   b    | ?column? 
+--------+----------
+ mirror | t
 (1 row)
 
 :last
- side |             reason             |        detail         
-------+--------------------------------+-----------------------
- heap | construct not on the allowlist | node SQLValueFunction
+  side  | reason |           detail           
+--------+--------+----------------------------
+ mirror | routed | quicksilver.route = mirror
 (1 row)
 
 SELECT b, ts::date FROM qt.h WHERE id = 1;
@@ -849,9 +849,9 @@ SELECT * FROM quicksilver.allowlist_problems() ORDER BY 1;
 (4 rows)
 
 SELECT b FROM qt.h WHERE ts < now() AND id = 1;
-  b   
-------
- heap
+   b    
+--------
+ mirror
 (1 row)
 
 DELETE FROM quicksilver.allowlist WHERE verified_by = 'nobody';

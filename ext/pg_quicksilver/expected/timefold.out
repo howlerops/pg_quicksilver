@@ -1,0 +1,1549 @@
+-- Time values folded at plan time, and dates against timestamps (docs/40, "Time values").
+--
+-- An expression whose operands are constants is evaluated by PostgreSQL, and the mirror is given the
+-- value: now() - interval '1 month', timestamptz '...' - interval (a stable function of the session
+-- TimeZone), date - interval (a timestamp), (now() - interval)::date, CURRENT_DATE. A value that came
+-- from the clock or from the TimeZone is kept with the plan, and a plan run in another transaction or
+-- zone is answered by the heap, which computes its own. A date against a timestamp, or a timestamptz
+-- (at local midnight in the session zone, where "timezone_date" admits it), and a date under
+-- date_trunc, are routed. Column arithmetic on timestamptz, date - date, extract and clock_timestamp()
+-- stay on the heap, and say why. Each comparison runs routed and on the heap; the expected output
+-- holds both, and the decisions.
+\set last 'SELECT side, reason, left(detail, 160) AS detail FROM quicksilver.last_decision();'
+SET search_path = ex, public;
+SET client_min_messages = warning;
+SELECT quicksilver.forget_last();
+ forget_last 
+-------------
+ 
+(1 row)
+
+SET quicksilver.route = auto;
+SET quicksilver.min_cost = 0;
+SET quicksilver.min_rows = 0;
+-- 1. now(), in UTC: one value for the transaction, folded; the answer is the heap's
+SET TimeZone = 'UTC';
+SELECT count(*) FROM t_time WHERE tz < now() + interval '1000 years';
+ count 
+-------
+  1832
+(1 row)
+
+:last
+  side  | reason |                 detail                 
+--------+--------+----------------------------------------
+ mirror | routed | 1815 rows from mirrored tables, over 0
+(1 row)
+
+SET quicksilver.route = heap;
+SELECT count(*) FROM t_time WHERE tz < now() + interval '1000 years';
+ count 
+-------
+  1832
+(1 row)
+
+SET quicksilver.route = auto;
+-- 2. timestamptz +/- interval on constants, across the New York transitions: calendar days in the zone
+SET TimeZone = 'America/New_York';
+SELECT id, tz FROM t_time
+  WHERE tz >= timestamptz '2024-03-09 12:00:00-05' + interval '1 day'
+    AND tz < timestamptz '2024-03-11 12:00:00-04' ORDER BY id;
+  id  |              tz              
+------+------------------------------
+ 1305 | Sun Mar 10 23:35:00 2024 EDT
+(1 row)
+
+:last
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 1 rows from mirrored tables, over 0
+(1 row)
+
+SET quicksilver.route = heap;
+SELECT id, tz FROM t_time
+  WHERE tz >= timestamptz '2024-03-09 12:00:00-05' + interval '1 day'
+    AND tz < timestamptz '2024-03-11 12:00:00-04' ORDER BY id;
+  id  |              tz              
+------+------------------------------
+ 1305 | Sun Mar 10 23:35:00 2024 EDT
+(1 row)
+
+SET quicksilver.route = auto;
+SELECT id FROM t_time WHERE tz > timestamptz '2024-11-02 12:00:00-04' - interval '1 day 12 hours' ORDER BY id;
+  id  
+------
+  654
+  655
+  656
+  657
+  658
+  659
+  661
+  662
+  663
+  664
+  665
+  666
+  667
+  668
+  669
+  670
+  672
+  673
+  674
+  675
+  676
+  677
+  678
+  679
+  680
+  681
+  683
+  684
+  685
+  686
+  687
+  688
+  689
+  690
+  691
+  692
+  694
+ 1348
+ 1349
+ 1350
+ 1351
+ 1352
+ 1354
+ 1355
+ 1356
+ 1357
+ 1358
+ 1359
+ 1360
+ 1361
+ 1362
+ 1363
+ 1365
+ 1366
+ 1367
+ 1368
+ 1369
+ 1370
+ 1371
+ 1372
+ 1373
+ 1374
+ 1376
+ 1377
+ 1378
+ 1379
+ 1380
+ 1381
+ 1382
+ 1383
+ 1384
+ 1385
+ 1387
+ 1388
+ 1389
+ 9002
+ 9003
+ 9009
+ 9010
+ 9014
+(80 rows)
+
+:last
+  side  | reason |                detail                
+--------+--------+--------------------------------------
+ mirror | routed | 77 rows from mirrored tables, over 0
+(1 row)
+
+SET quicksilver.route = heap;
+SELECT id FROM t_time WHERE tz > timestamptz '2024-11-02 12:00:00-04' - interval '1 day 12 hours' ORDER BY id;
+  id  
+------
+  654
+  655
+  656
+  657
+  658
+  659
+  661
+  662
+  663
+  664
+  665
+  666
+  667
+  668
+  669
+  670
+  672
+  673
+  674
+  675
+  676
+  677
+  678
+  679
+  680
+  681
+  683
+  684
+  685
+  686
+  687
+  688
+  689
+  690
+  691
+  692
+  694
+ 1348
+ 1349
+ 1350
+ 1351
+ 1352
+ 1354
+ 1355
+ 1356
+ 1357
+ 1358
+ 1359
+ 1360
+ 1361
+ 1362
+ 1363
+ 1365
+ 1366
+ 1367
+ 1368
+ 1369
+ 1370
+ 1371
+ 1372
+ 1373
+ 1374
+ 1376
+ 1377
+ 1378
+ 1379
+ 1380
+ 1381
+ 1382
+ 1383
+ 1384
+ 1385
+ 1387
+ 1388
+ 1389
+ 9002
+ 9003
+ 9009
+ 9010
+ 9014
+(80 rows)
+
+SET quicksilver.route = auto;
+-- 3. a date column against a folded date - interval (a timestamp), at the leap day, the month end
+--    and the infinite and NULL rows
+SELECT id, d FROM t_time WHERE d >= date '2024-02-29' - interval '1 day' AND id BETWEEN 9001 AND 9016 ORDER BY id;
+  id  |     d      
+------+------------
+ 9002 | 12-31-9999
+ 9003 | infinity
+ 9007 | 03-10-2024
+ 9008 | 03-10-2024
+ 9009 | 11-03-2024
+ 9010 | 11-03-2024
+ 9011 | 02-29-2024
+ 9014 | 12-31-2024
+(8 rows)
+
+:last
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 1 rows from mirrored tables, over 0
+(1 row)
+
+SET quicksilver.route = heap;
+SELECT id, d FROM t_time WHERE d >= date '2024-02-29' - interval '1 day' AND id BETWEEN 9001 AND 9016 ORDER BY id;
+  id  |     d      
+------+------------
+ 9002 | 12-31-9999
+ 9003 | infinity
+ 9007 | 03-10-2024
+ 9008 | 03-10-2024
+ 9009 | 11-03-2024
+ 9010 | 11-03-2024
+ 9011 | 02-29-2024
+ 9014 | 12-31-2024
+(8 rows)
+
+SET quicksilver.route = auto;
+SELECT id, d FROM t_time WHERE d < timestamp '2024-12-31 23:59:59' + interval '1 day' AND id BETWEEN 9001 AND 9016 ORDER BY id;
+  id  |     d      
+------+------------
+ 9001 | 01-01-0001
+ 9004 | -infinity
+ 9005 | 01-01-1970
+ 9006 | 12-31-1969
+ 9007 | 03-10-2024
+ 9008 | 03-10-2024
+ 9009 | 11-03-2024
+ 9010 | 11-03-2024
+ 9011 | 02-29-2024
+ 9012 | 02-29-2000
+ 9013 | 03-01-1900
+ 9014 | 12-31-2024
+ 9015 | 01-03-2021
+(13 rows)
+
+:last
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 1 rows from mirrored tables, over 0
+(1 row)
+
+-- 4. date::timestamptz in three zones: the local midnight of each date, the 45-minute zone included;
+--    the infinite dates and the NULL come through as they are
+SET TimeZone = 'Asia/Kathmandu';
+SELECT id, d::timestamptz AS dt FROM t_time WHERE id BETWEEN 9001 AND 9016 ORDER BY id;
+  id  |               dt               
+------+--------------------------------
+ 9001 | Mon Jan 01 00:00:00 0001 LMT
+ 9002 | Fri Dec 31 00:00:00 9999 +0545
+ 9003 | infinity
+ 9004 | -infinity
+ 9005 | Thu Jan 01 00:00:00 1970 +0530
+ 9006 | Wed Dec 31 00:00:00 1969 +0530
+ 9007 | Sun Mar 10 00:00:00 2024 +0545
+ 9008 | Sun Mar 10 00:00:00 2024 +0545
+ 9009 | Sun Nov 03 00:00:00 2024 +0545
+ 9010 | Sun Nov 03 00:00:00 2024 +0545
+ 9011 | Thu Feb 29 00:00:00 2024 +0545
+ 9012 | Tue Feb 29 00:00:00 2000 +0545
+ 9013 | Thu Mar 01 00:00:00 1900 LMT
+ 9014 | Tue Dec 31 00:00:00 2024 +0545
+ 9015 | Sun Jan 03 00:00:00 2021 +0545
+ 9016 | 
+(16 rows)
+
+:last
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 1 rows from mirrored tables, over 0
+(1 row)
+
+SET quicksilver.route = heap;
+SELECT id, d::timestamptz AS dt FROM t_time WHERE id BETWEEN 9001 AND 9016 ORDER BY id;
+  id  |               dt               
+------+--------------------------------
+ 9001 | Mon Jan 01 00:00:00 0001 LMT
+ 9002 | Fri Dec 31 00:00:00 9999 +0545
+ 9003 | infinity
+ 9004 | -infinity
+ 9005 | Thu Jan 01 00:00:00 1970 +0530
+ 9006 | Wed Dec 31 00:00:00 1969 +0530
+ 9007 | Sun Mar 10 00:00:00 2024 +0545
+ 9008 | Sun Mar 10 00:00:00 2024 +0545
+ 9009 | Sun Nov 03 00:00:00 2024 +0545
+ 9010 | Sun Nov 03 00:00:00 2024 +0545
+ 9011 | Thu Feb 29 00:00:00 2024 +0545
+ 9012 | Tue Feb 29 00:00:00 2000 +0545
+ 9013 | Thu Mar 01 00:00:00 1900 LMT
+ 9014 | Tue Dec 31 00:00:00 2024 +0545
+ 9015 | Sun Jan 03 00:00:00 2021 +0545
+ 9016 | 
+(16 rows)
+
+SET quicksilver.route = auto;
+SET TimeZone = 'America/New_York';
+SELECT id, d::timestamptz AS dt FROM t_time WHERE id BETWEEN 9001 AND 9016 ORDER BY id;
+  id  |              dt              
+------+------------------------------
+ 9001 | Mon Jan 01 00:00:00 0001 LMT
+ 9002 | Fri Dec 31 00:00:00 9999 EST
+ 9003 | infinity
+ 9004 | -infinity
+ 9005 | Thu Jan 01 00:00:00 1970 EST
+ 9006 | Wed Dec 31 00:00:00 1969 EST
+ 9007 | Sun Mar 10 00:00:00 2024 EST
+ 9008 | Sun Mar 10 00:00:00 2024 EST
+ 9009 | Sun Nov 03 00:00:00 2024 EDT
+ 9010 | Sun Nov 03 00:00:00 2024 EDT
+ 9011 | Thu Feb 29 00:00:00 2024 EST
+ 9012 | Tue Feb 29 00:00:00 2000 EST
+ 9013 | Thu Mar 01 00:00:00 1900 EST
+ 9014 | Tue Dec 31 00:00:00 2024 EST
+ 9015 | Sun Jan 03 00:00:00 2021 EST
+ 9016 | 
+(16 rows)
+
+:last
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 1 rows from mirrored tables, over 0
+(1 row)
+
+SET quicksilver.route = heap;
+SELECT id, d::timestamptz AS dt FROM t_time WHERE id BETWEEN 9001 AND 9016 ORDER BY id;
+  id  |              dt              
+------+------------------------------
+ 9001 | Mon Jan 01 00:00:00 0001 LMT
+ 9002 | Fri Dec 31 00:00:00 9999 EST
+ 9003 | infinity
+ 9004 | -infinity
+ 9005 | Thu Jan 01 00:00:00 1970 EST
+ 9006 | Wed Dec 31 00:00:00 1969 EST
+ 9007 | Sun Mar 10 00:00:00 2024 EST
+ 9008 | Sun Mar 10 00:00:00 2024 EST
+ 9009 | Sun Nov 03 00:00:00 2024 EDT
+ 9010 | Sun Nov 03 00:00:00 2024 EDT
+ 9011 | Thu Feb 29 00:00:00 2024 EST
+ 9012 | Tue Feb 29 00:00:00 2000 EST
+ 9013 | Thu Mar 01 00:00:00 1900 EST
+ 9014 | Tue Dec 31 00:00:00 2024 EST
+ 9015 | Sun Jan 03 00:00:00 2021 EST
+ 9016 | 
+(16 rows)
+
+SET quicksilver.route = auto;
+SET TimeZone = 'UTC';
+SELECT id, d::timestamptz AS dt FROM t_time WHERE id BETWEEN 9001 AND 9016 ORDER BY id;
+  id  |              dt              
+------+------------------------------
+ 9001 | Mon Jan 01 00:00:00 0001 UTC
+ 9002 | Fri Dec 31 00:00:00 9999 UTC
+ 9003 | infinity
+ 9004 | -infinity
+ 9005 | Thu Jan 01 00:00:00 1970 UTC
+ 9006 | Wed Dec 31 00:00:00 1969 UTC
+ 9007 | Sun Mar 10 00:00:00 2024 UTC
+ 9008 | Sun Mar 10 00:00:00 2024 UTC
+ 9009 | Sun Nov 03 00:00:00 2024 UTC
+ 9010 | Sun Nov 03 00:00:00 2024 UTC
+ 9011 | Thu Feb 29 00:00:00 2024 UTC
+ 9012 | Tue Feb 29 00:00:00 2000 UTC
+ 9013 | Thu Mar 01 00:00:00 1900 UTC
+ 9014 | Tue Dec 31 00:00:00 2024 UTC
+ 9015 | Sun Jan 03 00:00:00 2021 UTC
+ 9016 | 
+(16 rows)
+
+:last
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 1 rows from mirrored tables, over 0
+(1 row)
+
+-- a zone with a midnight that does not exist (Santiago, 2024-09-08) and the dates around it
+SET TimeZone = 'America/Santiago';
+SELECT id, d::timestamptz AS dt FROM t_time WHERE d IN ('2024-02-29', '2024-03-10', '2024-11-03', '2000-02-29', '1900-03-01') OR id BETWEEN 9001 AND 9016 ORDER BY id;
+  id  |              dt              
+------+------------------------------
+ 9001 | Mon Jan 01 00:00:00 0001 LMT
+ 9002 | Fri Dec 31 00:00:00 9999 -03
+ 9003 | infinity
+ 9004 | -infinity
+ 9005 | Thu Jan 01 00:00:00 1970 -03
+ 9006 | Wed Dec 31 00:00:00 1969 -03
+ 9007 | Sun Mar 10 00:00:00 2024 -03
+ 9008 | Sun Mar 10 00:00:00 2024 -03
+ 9009 | Sun Nov 03 00:00:00 2024 -03
+ 9010 | Sun Nov 03 00:00:00 2024 -03
+ 9011 | Thu Feb 29 00:00:00 2024 -03
+ 9012 | Tue Feb 29 00:00:00 2000 -03
+ 9013 | Thu Mar 01 00:00:00 1900 SMT
+ 9014 | Tue Dec 31 00:00:00 2024 -03
+ 9015 | Sun Jan 03 00:00:00 2021 -03
+ 9016 | 
+(16 rows)
+
+:last
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 8 rows from mirrored tables, over 0
+(1 row)
+
+SET quicksilver.route = heap;
+SELECT id, d::timestamptz AS dt FROM t_time WHERE d IN ('2024-02-29', '2024-03-10', '2024-11-03', '2000-02-29', '1900-03-01') OR id BETWEEN 9001 AND 9016 ORDER BY id;
+  id  |              dt              
+------+------------------------------
+ 9001 | Mon Jan 01 00:00:00 0001 LMT
+ 9002 | Fri Dec 31 00:00:00 9999 -03
+ 9003 | infinity
+ 9004 | -infinity
+ 9005 | Thu Jan 01 00:00:00 1970 -03
+ 9006 | Wed Dec 31 00:00:00 1969 -03
+ 9007 | Sun Mar 10 00:00:00 2024 -03
+ 9008 | Sun Mar 10 00:00:00 2024 -03
+ 9009 | Sun Nov 03 00:00:00 2024 -03
+ 9010 | Sun Nov 03 00:00:00 2024 -03
+ 9011 | Thu Feb 29 00:00:00 2024 -03
+ 9012 | Tue Feb 29 00:00:00 2000 -03
+ 9013 | Thu Mar 01 00:00:00 1900 SMT
+ 9014 | Tue Dec 31 00:00:00 2024 -03
+ 9015 | Sun Jan 03 00:00:00 2021 -03
+ 9016 | 
+(16 rows)
+
+SET quicksilver.route = auto;
+-- a zone the table does not admit for dates (Sao Paulo's midnight of 1965-03-31 does not exist, and
+-- the two engines disagree on it): the heap, and the reason says why
+SET TimeZone = 'America/Sao_Paulo';
+SELECT id, d::timestamptz AS dt FROM t_time WHERE id BETWEEN 9001 AND 9004 ORDER BY id;
+  id  |              dt              
+------+------------------------------
+ 9001 | Mon Jan 01 00:00:00 0001 LMT
+ 9002 | Fri Dec 31 00:00:00 9999 -03
+ 9003 | infinity
+ 9004 | -infinity
+(4 rows)
+
+:last
+ side |             reason             |                                                  detail                                                  
+------+--------------------------------+----------------------------------------------------------------------------------------------------------
+ heap | construct not on the allowlist | function pg_catalog.timestamptz(pg_catalog.date) (time zone "America/Sao_Paulo" is not proven for dates)
+(1 row)
+
+SET TimeZone = 'UTC';
+-- 5. date_trunc of a date (the implicit date-to-timestamptz cast under it), and a date against a timestamptz
+SET TimeZone = 'America/New_York';
+SELECT date_trunc('month', d) AS m, count(*) FROM t_time GROUP BY 1 ORDER BY 1;
+              m               | count 
+------------------------------+-------
+ -infinity                    |     1
+ Mon Jan 01 00:00:00 0001 LMT |     1
+ Thu Mar 01 00:00:00 1900 EST |     1
+ Mon Dec 01 00:00:00 1969 EST |     1
+ Thu Jan 01 00:00:00 1970 EST |     1
+ Sat Jan 01 00:00:00 2000 EST |     7
+ Tue Feb 01 00:00:00 2000 EST |     9
+ Wed Mar 01 00:00:00 2000 EST |     6
+ Sat Apr 01 00:00:00 2000 EST |     6
+ Mon May 01 00:00:00 2000 EDT |     9
+ Thu Jun 01 00:00:00 2000 EDT |     3
+ Sat Jul 01 00:00:00 2000 EDT |     7
+ Tue Aug 01 00:00:00 2000 EDT |     8
+ Fri Sep 01 00:00:00 2000 EDT |     6
+ Sun Oct 01 00:00:00 2000 EDT |     8
+ Wed Nov 01 00:00:00 2000 EST |     4
+ Fri Dec 01 00:00:00 2000 EST |     6
+ Mon Jan 01 00:00:00 2001 EST |     9
+ Thu Feb 01 00:00:00 2001 EST |     6
+ Thu Mar 01 00:00:00 2001 EST |     6
+ Sun Apr 01 00:00:00 2001 EST |     7
+ Tue May 01 00:00:00 2001 EDT |     5
+ Fri Jun 01 00:00:00 2001 EDT |     6
+ Sun Jul 01 00:00:00 2001 EDT |     8
+ Wed Aug 01 00:00:00 2001 EDT |     7
+ Sat Sep 01 00:00:00 2001 EDT |     6
+ Mon Oct 01 00:00:00 2001 EDT |     6
+ Thu Nov 01 00:00:00 2001 EST |     6
+ Sat Dec 01 00:00:00 2001 EST |     6
+ Tue Jan 01 00:00:00 2002 EST |     9
+ Fri Feb 01 00:00:00 2002 EST |     6
+ Fri Mar 01 00:00:00 2002 EST |     6
+ Mon Apr 01 00:00:00 2002 EST |     5
+ Wed May 01 00:00:00 2002 EDT |     7
+ Sat Jun 01 00:00:00 2002 EDT |     6
+ Mon Jul 01 00:00:00 2002 EDT |     9
+ Thu Aug 01 00:00:00 2002 EDT |     6
+ Sun Sep 01 00:00:00 2002 EDT |     6
+ Tue Oct 01 00:00:00 2002 EDT |     6
+ Fri Nov 01 00:00:00 2002 EST |     6
+ Sun Dec 01 00:00:00 2002 EST |     6
+ Wed Jan 01 00:00:00 2003 EST |     9
+ Sat Feb 01 00:00:00 2003 EST |     6
+ Sat Mar 01 00:00:00 2003 EST |     3
+ Tue Apr 01 00:00:00 2003 EST |     9
+ Thu May 01 00:00:00 2003 EDT |     6
+ Sun Jun 01 00:00:00 2003 EDT |     6
+ Tue Jul 01 00:00:00 2003 EDT |     9
+ Fri Aug 01 00:00:00 2003 EDT |     6
+ Mon Sep 01 00:00:00 2003 EDT |     3
+ Wed Oct 01 00:00:00 2003 EDT |     9
+ Sat Nov 01 00:00:00 2003 EST |     6
+ Mon Dec 01 00:00:00 2003 EST |     7
+ Thu Jan 01 00:00:00 2004 EST |     8
+ Sun Feb 01 00:00:00 2004 EST |     3
+ Mon Mar 01 00:00:00 2004 EST |     7
+ Thu Apr 01 00:00:00 2004 EST |     8
+ Sat May 01 00:00:00 2004 EDT |     6
+ Tue Jun 01 00:00:00 2004 EDT |     7
+ Thu Jul 01 00:00:00 2004 EDT |     8
+ Sun Aug 01 00:00:00 2004 EDT |     3
+ Wed Sep 01 00:00:00 2004 EDT |     8
+ Fri Oct 01 00:00:00 2004 EDT |     7
+ Mon Nov 01 00:00:00 2004 EST |     6
+ Wed Dec 01 00:00:00 2004 EST |     9
+ Sat Jan 01 00:00:00 2005 EST |     3
+ Tue Feb 01 00:00:00 2005 EST |     6
+ Tue Mar 01 00:00:00 2005 EST |     8
+ Fri Apr 01 00:00:00 2005 EST |     7
+ Sun May 01 00:00:00 2005 EDT |     6
+ Wed Jun 01 00:00:00 2005 EDT |     7
+ Fri Jul 01 00:00:00 2005 EDT |     3
+ Mon Aug 01 00:00:00 2005 EDT |     4
+ Thu Sep 01 00:00:00 2005 EDT |     6
+ Sat Oct 01 00:00:00 2005 EDT |     4
+ Tue Nov 01 00:00:00 2005 EST |     4
+ Thu Dec 01 00:00:00 2005 EST |     4
+ Sun Jan 01 00:00:00 2006 EST |     4
+ Wed Feb 01 00:00:00 2006 EST |     4
+ Wed Mar 01 00:00:00 2006 EST |     6
+ Sat Apr 01 00:00:00 2006 EST |     4
+ Mon May 01 00:00:00 2006 EDT |     4
+ Thu Jun 01 00:00:00 2006 EDT |     4
+ Sat Jul 01 00:00:00 2006 EDT |     4
+ Tue Aug 01 00:00:00 2006 EDT |     4
+ Fri Sep 01 00:00:00 2006 EDT |     6
+ Sun Oct 01 00:00:00 2006 EDT |     4
+ Wed Nov 01 00:00:00 2006 EST |     4
+ Fri Dec 01 00:00:00 2006 EST |     4
+ Mon Jan 01 00:00:00 2007 EST |     4
+ Thu Feb 01 00:00:00 2007 EST |     4
+ Thu Mar 01 00:00:00 2007 EST |     6
+ Sun Apr 01 00:00:00 2007 EDT |     4
+ Tue May 01 00:00:00 2007 EDT |     2
+ Fri Jun 01 00:00:00 2007 EDT |     6
+ Sun Jul 01 00:00:00 2007 EDT |     4
+ Wed Aug 01 00:00:00 2007 EDT |     4
+ Sat Sep 01 00:00:00 2007 EDT |     6
+ Mon Oct 01 00:00:00 2007 EDT |     4
+ Thu Nov 01 00:00:00 2007 EDT |     2
+ Sat Dec 01 00:00:00 2007 EST |     6
+ Tue Jan 01 00:00:00 2008 EST |     4
+ Fri Feb 01 00:00:00 2008 EST |     4
+ Sat Mar 01 00:00:00 2008 EST |     6
+ Tue Apr 01 00:00:00 2008 EDT |     2
+ Thu May 01 00:00:00 2008 EDT |     5
+ Sun Jun 01 00:00:00 2008 EDT |     5
+ Tue Jul 01 00:00:00 2008 EDT |     4
+ Fri Aug 01 00:00:00 2008 EDT |     6
+ Mon Sep 01 00:00:00 2008 EDT |     4
+ Wed Oct 01 00:00:00 2008 EDT |     2
+ Sat Nov 01 00:00:00 2008 EDT |     6
+ Mon Dec 01 00:00:00 2008 EST |     4
+ Thu Jan 01 00:00:00 2009 EST |     4
+ Sun Feb 01 00:00:00 2009 EST |     5
+ Sun Mar 01 00:00:00 2009 EST |     3
+ Wed Apr 01 00:00:00 2009 EDT |     4
+ Fri May 01 00:00:00 2009 EDT |     6
+ Mon Jun 01 00:00:00 2009 EDT |     4
+ Wed Jul 01 00:00:00 2009 EDT |     4
+ Sat Aug 01 00:00:00 2009 EDT |     6
+ Tue Sep 01 00:00:00 2009 EDT |     2
+ Thu Oct 01 00:00:00 2009 EDT |     4
+ Sun Nov 01 00:00:00 2009 EDT |     6
+ Tue Dec 01 00:00:00 2009 EST |     4
+ Fri Jan 01 00:00:00 2010 EST |     4
+ Mon Feb 01 00:00:00 2010 EST |     4
+ Mon Mar 01 00:00:00 2010 EST |     4
+ Thu Apr 01 00:00:00 2010 EDT |     4
+ Sat May 01 00:00:00 2010 EDT |     6
+ Tue Jun 01 00:00:00 2010 EDT |     4
+ Thu Jul 01 00:00:00 2010 EDT |     4
+ Sun Aug 01 00:00:00 2010 EDT |     4
+ Wed Sep 01 00:00:00 2010 EDT |     4
+ Fri Oct 01 00:00:00 2010 EDT |     4
+ Mon Nov 01 00:00:00 2010 EDT |     6
+ Wed Dec 01 00:00:00 2010 EST |     4
+ Sat Jan 01 00:00:00 2011 EST |     4
+ Tue Feb 01 00:00:00 2011 EST |     4
+ Tue Mar 01 00:00:00 2011 EST |     4
+ Fri Apr 01 00:00:00 2011 EDT |     4
+ Sun May 01 00:00:00 2011 EDT |     6
+ Wed Jun 01 00:00:00 2011 EDT |     4
+ Fri Jul 01 00:00:00 2011 EDT |     2
+ Mon Aug 01 00:00:00 2011 EDT |     6
+ Thu Sep 01 00:00:00 2011 EDT |     4
+ Sat Oct 01 00:00:00 2011 EDT |     5
+ Tue Nov 01 00:00:00 2011 EDT |     5
+ Thu Dec 01 00:00:00 2011 EST |     4
+ Sun Jan 01 00:00:00 2012 EST |     4
+ Wed Feb 01 00:00:00 2012 EST |     4
+ Thu Mar 01 00:00:00 2012 EST |     4
+ Sun Apr 01 00:00:00 2012 EDT |     5
+ Tue May 01 00:00:00 2012 EDT |     5
+ Fri Jun 01 00:00:00 2012 EDT |     2
+ Sun Jul 01 00:00:00 2012 EDT |     6
+ Wed Aug 01 00:00:00 2012 EDT |     4
+ Sat Sep 01 00:00:00 2012 EDT |     4
+ Mon Oct 01 00:00:00 2012 EDT |     6
+ Thu Nov 01 00:00:00 2012 EDT |     4
+ Sat Dec 01 00:00:00 2012 EST |     2
+ Tue Jan 01 00:00:00 2013 EST |     6
+ Fri Feb 01 00:00:00 2013 EST |     4
+ Fri Mar 01 00:00:00 2013 EST |     4
+ Mon Apr 01 00:00:00 2013 EDT |     6
+ Wed May 01 00:00:00 2013 EDT |     2
+ Sat Jun 01 00:00:00 2013 EDT |     4
+ Mon Jul 01 00:00:00 2013 EDT |     6
+ Thu Aug 01 00:00:00 2013 EDT |     4
+ Sun Sep 01 00:00:00 2013 EDT |     4
+ Tue Oct 01 00:00:00 2013 EDT |     6
+ Fri Nov 01 00:00:00 2013 EDT |     2
+ Sun Dec 01 00:00:00 2013 EST |     4
+ Wed Jan 01 00:00:00 2014 EST |     6
+ Sat Feb 01 00:00:00 2014 EST |     4
+ Sat Mar 01 00:00:00 2014 EST |     4
+ Tue Apr 01 00:00:00 2014 EDT |     4
+ Thu May 01 00:00:00 2014 EDT |     4
+ Sun Jun 01 00:00:00 2014 EDT |     4
+ Tue Jul 01 00:00:00 2014 EDT |     6
+ Fri Aug 01 00:00:00 2014 EDT |     4
+ Mon Sep 01 00:00:00 2014 EDT |     4
+ Wed Oct 01 00:00:00 2014 EDT |     4
+ Sat Nov 01 00:00:00 2014 EDT |     4
+ Mon Dec 01 00:00:00 2014 EST |     5
+ Thu Jan 01 00:00:00 2015 EST |     5
+ Sun Feb 01 00:00:00 2015 EST |     4
+ Sun Mar 01 00:00:00 2015 EST |     4
+ Wed Apr 01 00:00:00 2015 EDT |     4
+ Fri May 01 00:00:00 2015 EDT |     4
+ Mon Jun 01 00:00:00 2015 EDT |     4
+ Wed Jul 01 00:00:00 2015 EDT |     6
+ Sat Aug 01 00:00:00 2015 EDT |     4
+ Tue Sep 01 00:00:00 2015 EDT |     3
+ Thu Oct 01 00:00:00 2015 EDT |     5
+ Sun Nov 01 00:00:00 2015 EDT |     4
+ Tue Dec 01 00:00:00 2015 EST |     6
+ Fri Jan 01 00:00:00 2016 EST |     4
+ Mon Feb 01 00:00:00 2016 EST |     4
+ Tue Mar 01 00:00:00 2016 EST |     4
+ Fri Apr 01 00:00:00 2016 EDT |     4
+ Sun May 01 00:00:00 2016 EDT |     4
+ Wed Jun 01 00:00:00 2016 EDT |     6
+ Fri Jul 01 00:00:00 2016 EDT |     4
+ Mon Aug 01 00:00:00 2016 EDT |     2
+ Thu Sep 01 00:00:00 2016 EDT |     6
+ Sat Oct 01 00:00:00 2016 EDT |     4
+ Tue Nov 01 00:00:00 2016 EDT |     4
+ Thu Dec 01 00:00:00 2016 EST |     6
+ Sun Jan 01 00:00:00 2017 EST |     4
+ Wed Feb 01 00:00:00 2017 EST |     2
+ Wed Mar 01 00:00:00 2017 EST |     6
+ Sat Apr 01 00:00:00 2017 EDT |     4
+ Mon May 01 00:00:00 2017 EDT |     4
+ Thu Jun 01 00:00:00 2017 EDT |     6
+ Sat Jul 01 00:00:00 2017 EDT |     2
+ Tue Aug 01 00:00:00 2017 EDT |     4
+ Fri Sep 01 00:00:00 2017 EDT |     6
+ Sun Oct 01 00:00:00 2017 EDT |     4
+ Wed Nov 01 00:00:00 2017 EDT |     4
+ Fri Dec 01 00:00:00 2017 EST |     6
+ Mon Jan 01 00:00:00 2018 EST |     2
+ Thu Feb 01 00:00:00 2018 EST |     4
+ Thu Mar 01 00:00:00 2018 EST |     6
+ Sun Apr 01 00:00:00 2018 EDT |     4
+ Tue May 01 00:00:00 2018 EDT |     4
+ Fri Jun 01 00:00:00 2018 EDT |     4
+ Sun Jul 01 00:00:00 2018 EDT |     4
+ Wed Aug 01 00:00:00 2018 EDT |     5
+ Sat Sep 01 00:00:00 2018 EDT |     5
+ Mon Oct 01 00:00:00 2018 EDT |     4
+ Thu Nov 01 00:00:00 2018 EDT |     5
+ Sat Dec 01 00:00:00 2018 EST |     3
+ Tue Jan 01 00:00:00 2019 EST |     4
+ Fri Feb 01 00:00:00 2019 EST |     4
+ Fri Mar 01 00:00:00 2019 EST |     6
+ Mon Apr 01 00:00:00 2019 EDT |     4
+ Wed May 01 00:00:00 2019 EDT |     4
+ Sat Jun 01 00:00:00 2019 EDT |     4
+ Mon Jul 01 00:00:00 2019 EDT |     4
+ Thu Aug 01 00:00:00 2019 EDT |     6
+ Sun Sep 01 00:00:00 2019 EDT |     4
+ Tue Oct 01 00:00:00 2019 EDT |     4
+ Fri Nov 01 00:00:00 2019 EDT |     4
+ Sun Dec 01 00:00:00 2019 EST |     4
+ Wed Jan 01 00:00:00 2020 EST |     4
+ Sat Feb 01 00:00:00 2020 EST |     6
+ Sun Mar 01 00:00:00 2020 EST |     4
+ Wed Apr 01 00:00:00 2020 EDT |     4
+ Fri May 01 00:00:00 2020 EDT |     4
+ Mon Jun 01 00:00:00 2020 EDT |     4
+ Wed Jul 01 00:00:00 2020 EDT |     4
+ Sat Aug 01 00:00:00 2020 EDT |     6
+ Tue Sep 01 00:00:00 2020 EDT |     4
+ Thu Oct 01 00:00:00 2020 EDT |     2
+ Sun Nov 01 00:00:00 2020 EDT |     6
+ Tue Dec 01 00:00:00 2020 EST |     4
+ Fri Jan 01 00:00:00 2021 EST |     6
+ Mon Feb 01 00:00:00 2021 EST |     5
+ Mon Mar 01 00:00:00 2021 EST |     4
+ Thu Apr 01 00:00:00 2021 EDT |     2
+ Sat May 01 00:00:00 2021 EDT |     6
+ Tue Jun 01 00:00:00 2021 EDT |     4
+ Thu Jul 01 00:00:00 2021 EDT |     4
+ Sun Aug 01 00:00:00 2021 EDT |     6
+ Wed Sep 01 00:00:00 2021 EDT |     2
+ Fri Oct 01 00:00:00 2021 EDT |     5
+ Mon Nov 01 00:00:00 2021 EDT |     5
+ Wed Dec 01 00:00:00 2021 EST |     4
+ Sat Jan 01 00:00:00 2022 EST |     6
+ Tue Feb 01 00:00:00 2022 EST |     4
+ Tue Mar 01 00:00:00 2022 EST |     2
+ Fri Apr 01 00:00:00 2022 EDT |     4
+ Sun May 01 00:00:00 2022 EDT |     6
+ Wed Jun 01 00:00:00 2022 EDT |     4
+ Fri Jul 01 00:00:00 2022 EDT |     5
+ Mon Aug 01 00:00:00 2022 EDT |     3
+ Thu Sep 01 00:00:00 2022 EDT |     4
+ Sat Oct 01 00:00:00 2022 EDT |     6
+ Tue Nov 01 00:00:00 2022 EDT |     4
+ Thu Dec 01 00:00:00 2022 EST |     4
+ Sun Jan 01 00:00:00 2023 EST |     6
+ Wed Feb 01 00:00:00 2023 EST |     2
+ Wed Mar 01 00:00:00 2023 EST |     4
+ Sat Apr 01 00:00:00 2023 EDT |     5
+ Mon May 01 00:00:00 2023 EDT |     5
+ Thu Jun 01 00:00:00 2023 EDT |     4
+ Sat Jul 01 00:00:00 2023 EDT |     4
+ Tue Aug 01 00:00:00 2023 EDT |     4
+ Fri Sep 01 00:00:00 2023 EDT |     4
+ Sun Oct 01 00:00:00 2023 EDT |     6
+ Wed Nov 01 00:00:00 2023 EDT |     4
+ Fri Dec 01 00:00:00 2023 EST |     4
+ Mon Jan 01 00:00:00 2024 EST |     4
+ Thu Feb 01 00:00:00 2024 EST |     5
+ Fri Mar 01 00:00:00 2024 EST |     6
+ Mon Apr 01 00:00:00 2024 EDT |     6
+ Wed May 01 00:00:00 2024 EDT |     4
+ Sat Jun 01 00:00:00 2024 EDT |     4
+ Mon Jul 01 00:00:00 2024 EDT |     4
+ Thu Aug 01 00:00:00 2024 EDT |     4
+ Sun Sep 01 00:00:00 2024 EDT |     4
+ Tue Oct 01 00:00:00 2024 EDT |     6
+ Fri Nov 01 00:00:00 2024 EDT |     6
+ Sun Dec 01 00:00:00 2024 EST |     4
+ Wed Jan 01 00:00:00 2025 EST |     5
+ Sat Feb 01 00:00:00 2025 EST |     4
+ Sat Mar 01 00:00:00 2025 EST |     4
+ Tue Apr 01 00:00:00 2025 EDT |     6
+ Thu May 01 00:00:00 2025 EDT |     4
+ Sun Jun 01 00:00:00 2025 EDT |     2
+ Tue Jul 01 00:00:00 2025 EDT |     6
+ Fri Aug 01 00:00:00 2025 EDT |     4
+ Mon Sep 01 00:00:00 2025 EDT |     5
+ Wed Oct 01 00:00:00 2025 EDT |     5
+ Sat Nov 01 00:00:00 2025 EDT |     2
+ Mon Dec 01 00:00:00 2025 EST |     6
+ Thu Jan 01 00:00:00 2026 EST |     4
+ Sun Feb 01 00:00:00 2026 EST |     4
+ Sun Mar 01 00:00:00 2026 EST |     5
+ Wed Apr 01 00:00:00 2026 EDT |     5
+ Fri May 01 00:00:00 2026 EDT |     2
+ Mon Jun 01 00:00:00 2026 EDT |     5
+ Wed Jul 01 00:00:00 2026 EDT |     5
+ Sat Aug 01 00:00:00 2026 EDT |     4
+ Tue Sep 01 00:00:00 2026 EDT |     6
+ Thu Oct 01 00:00:00 2026 EDT |     2
+ Sun Nov 01 00:00:00 2026 EDT |     4
+ Tue Dec 01 00:00:00 2026 EST |     6
+ Fri Jan 01 00:00:00 2027 EST |     4
+ Mon Feb 01 00:00:00 2027 EST |     4
+ Mon Mar 01 00:00:00 2027 EST |     6
+ Thu Apr 01 00:00:00 2027 EDT |     2
+ Sat May 01 00:00:00 2027 EDT |     4
+ Tue Jun 01 00:00:00 2027 EDT |     6
+ Thu Jul 01 00:00:00 2027 EDT |     4
+ Sun Aug 01 00:00:00 2027 EDT |     4
+ Wed Sep 01 00:00:00 2027 EDT |     4
+ Fri Oct 01 00:00:00 2027 EDT |     4
+ Mon Nov 01 00:00:00 2027 EDT |     4
+ Wed Dec 01 00:00:00 2027 EST |     6
+ Sat Jan 01 00:00:00 2028 EST |     4
+ Tue Feb 01 00:00:00 2028 EST |     4
+ Wed Mar 01 00:00:00 2028 EST |     4
+ Sat Apr 01 00:00:00 2028 EDT |     4
+ Mon May 01 00:00:00 2028 EDT |     4
+ Thu Jun 01 00:00:00 2028 EDT |     6
+ Sat Jul 01 00:00:00 2028 EDT |     4
+ Tue Aug 01 00:00:00 2028 EDT |     4
+ Fri Sep 01 00:00:00 2028 EDT |     4
+ Sun Oct 01 00:00:00 2028 EDT |     4
+ Wed Nov 01 00:00:00 2028 EDT |     5
+ Fri Dec 01 00:00:00 2028 EST |     5
+ Mon Jan 01 00:00:00 2029 EST |     4
+ Thu Feb 01 00:00:00 2029 EST |     2
+ Thu Mar 01 00:00:00 2029 EST |     6
+ Sun Apr 01 00:00:00 2029 EDT |     4
+ Tue May 01 00:00:00 2029 EDT |     5
+ Fri Jun 01 00:00:00 2029 EDT |     5
+ Sun Jul 01 00:00:00 2029 EDT |     4
+ Wed Aug 01 00:00:00 2029 EDT |     4
+ Sat Sep 01 00:00:00 2029 EDT |     4
+ Mon Oct 01 00:00:00 2029 EDT |     4
+ Thu Nov 01 00:00:00 2029 EDT |     6
+ Sat Dec 01 00:00:00 2029 EST |     4
+ Tue Jan 01 00:00:00 2030 EST |     2
+ Fri Feb 01 00:00:00 2030 EST |     5
+ Fri Mar 01 00:00:00 2030 EST |     5
+ Mon Apr 01 00:00:00 2030 EDT |     4
+ Wed May 01 00:00:00 2030 EDT |     6
+ Sat Jun 01 00:00:00 2030 EDT |     4
+ Mon Jul 01 00:00:00 2030 EDT |     2
+ Thu Aug 01 00:00:00 2030 EDT |     6
+ Sun Sep 01 00:00:00 2030 EDT |     4
+ Tue Oct 01 00:00:00 2030 EDT |     4
+ Fri Nov 01 00:00:00 2030 EDT |     6
+ Sun Dec 01 00:00:00 2030 EST |     2
+ Wed Jan 01 00:00:00 2031 EST |     4
+ Sat Feb 01 00:00:00 2031 EST |     6
+ Sat Mar 01 00:00:00 2031 EST |     4
+ Tue Apr 01 00:00:00 2031 EDT |     4
+ Thu May 01 00:00:00 2031 EDT |     6
+ Sun Jun 01 00:00:00 2031 EDT |     2
+ Tue Jul 01 00:00:00 2031 EDT |     4
+ Fri Aug 01 00:00:00 2031 EDT |     6
+ Mon Sep 01 00:00:00 2031 EDT |     4
+ Wed Oct 01 00:00:00 2031 EDT |     4
+ Sat Nov 01 00:00:00 2031 EDT |     4
+ Mon Dec 01 00:00:00 2031 EST |     4
+ Thu Jan 01 00:00:00 2032 EST |     5
+ Sun Feb 01 00:00:00 2032 EST |     5
+ Mon Mar 01 00:00:00 2032 EST |     4
+ Thu Apr 01 00:00:00 2032 EDT |     4
+ Sat May 01 00:00:00 2032 EDT |     4
+ Tue Jun 01 00:00:00 2032 EDT |     4
+ Thu Jul 01 00:00:00 2032 EDT |     5
+ Sun Aug 01 00:00:00 2032 EDT |     5
+ Wed Sep 01 00:00:00 2032 EDT |     4
+ Fri Oct 01 00:00:00 2032 EDT |     4
+ Wed Dec 01 00:00:00 9999 EST |     1
+ infinity                     |     1
+                              |   154
+(402 rows)
+
+:last
+  side  | reason |                 detail                 
+--------+--------+----------------------------------------
+ mirror | routed | 2016 rows from mirrored tables, over 0
+(1 row)
+
+SET quicksilver.route = heap;
+SELECT date_trunc('month', d) AS m, count(*) FROM t_time GROUP BY 1 ORDER BY 1;
+              m               | count 
+------------------------------+-------
+ -infinity                    |     1
+ Mon Jan 01 00:00:00 0001 LMT |     1
+ Thu Mar 01 00:00:00 1900 EST |     1
+ Mon Dec 01 00:00:00 1969 EST |     1
+ Thu Jan 01 00:00:00 1970 EST |     1
+ Sat Jan 01 00:00:00 2000 EST |     7
+ Tue Feb 01 00:00:00 2000 EST |     9
+ Wed Mar 01 00:00:00 2000 EST |     6
+ Sat Apr 01 00:00:00 2000 EST |     6
+ Mon May 01 00:00:00 2000 EDT |     9
+ Thu Jun 01 00:00:00 2000 EDT |     3
+ Sat Jul 01 00:00:00 2000 EDT |     7
+ Tue Aug 01 00:00:00 2000 EDT |     8
+ Fri Sep 01 00:00:00 2000 EDT |     6
+ Sun Oct 01 00:00:00 2000 EDT |     8
+ Wed Nov 01 00:00:00 2000 EST |     4
+ Fri Dec 01 00:00:00 2000 EST |     6
+ Mon Jan 01 00:00:00 2001 EST |     9
+ Thu Feb 01 00:00:00 2001 EST |     6
+ Thu Mar 01 00:00:00 2001 EST |     6
+ Sun Apr 01 00:00:00 2001 EST |     7
+ Tue May 01 00:00:00 2001 EDT |     5
+ Fri Jun 01 00:00:00 2001 EDT |     6
+ Sun Jul 01 00:00:00 2001 EDT |     8
+ Wed Aug 01 00:00:00 2001 EDT |     7
+ Sat Sep 01 00:00:00 2001 EDT |     6
+ Mon Oct 01 00:00:00 2001 EDT |     6
+ Thu Nov 01 00:00:00 2001 EST |     6
+ Sat Dec 01 00:00:00 2001 EST |     6
+ Tue Jan 01 00:00:00 2002 EST |     9
+ Fri Feb 01 00:00:00 2002 EST |     6
+ Fri Mar 01 00:00:00 2002 EST |     6
+ Mon Apr 01 00:00:00 2002 EST |     5
+ Wed May 01 00:00:00 2002 EDT |     7
+ Sat Jun 01 00:00:00 2002 EDT |     6
+ Mon Jul 01 00:00:00 2002 EDT |     9
+ Thu Aug 01 00:00:00 2002 EDT |     6
+ Sun Sep 01 00:00:00 2002 EDT |     6
+ Tue Oct 01 00:00:00 2002 EDT |     6
+ Fri Nov 01 00:00:00 2002 EST |     6
+ Sun Dec 01 00:00:00 2002 EST |     6
+ Wed Jan 01 00:00:00 2003 EST |     9
+ Sat Feb 01 00:00:00 2003 EST |     6
+ Sat Mar 01 00:00:00 2003 EST |     3
+ Tue Apr 01 00:00:00 2003 EST |     9
+ Thu May 01 00:00:00 2003 EDT |     6
+ Sun Jun 01 00:00:00 2003 EDT |     6
+ Tue Jul 01 00:00:00 2003 EDT |     9
+ Fri Aug 01 00:00:00 2003 EDT |     6
+ Mon Sep 01 00:00:00 2003 EDT |     3
+ Wed Oct 01 00:00:00 2003 EDT |     9
+ Sat Nov 01 00:00:00 2003 EST |     6
+ Mon Dec 01 00:00:00 2003 EST |     7
+ Thu Jan 01 00:00:00 2004 EST |     8
+ Sun Feb 01 00:00:00 2004 EST |     3
+ Mon Mar 01 00:00:00 2004 EST |     7
+ Thu Apr 01 00:00:00 2004 EST |     8
+ Sat May 01 00:00:00 2004 EDT |     6
+ Tue Jun 01 00:00:00 2004 EDT |     7
+ Thu Jul 01 00:00:00 2004 EDT |     8
+ Sun Aug 01 00:00:00 2004 EDT |     3
+ Wed Sep 01 00:00:00 2004 EDT |     8
+ Fri Oct 01 00:00:00 2004 EDT |     7
+ Mon Nov 01 00:00:00 2004 EST |     6
+ Wed Dec 01 00:00:00 2004 EST |     9
+ Sat Jan 01 00:00:00 2005 EST |     3
+ Tue Feb 01 00:00:00 2005 EST |     6
+ Tue Mar 01 00:00:00 2005 EST |     8
+ Fri Apr 01 00:00:00 2005 EST |     7
+ Sun May 01 00:00:00 2005 EDT |     6
+ Wed Jun 01 00:00:00 2005 EDT |     7
+ Fri Jul 01 00:00:00 2005 EDT |     3
+ Mon Aug 01 00:00:00 2005 EDT |     4
+ Thu Sep 01 00:00:00 2005 EDT |     6
+ Sat Oct 01 00:00:00 2005 EDT |     4
+ Tue Nov 01 00:00:00 2005 EST |     4
+ Thu Dec 01 00:00:00 2005 EST |     4
+ Sun Jan 01 00:00:00 2006 EST |     4
+ Wed Feb 01 00:00:00 2006 EST |     4
+ Wed Mar 01 00:00:00 2006 EST |     6
+ Sat Apr 01 00:00:00 2006 EST |     4
+ Mon May 01 00:00:00 2006 EDT |     4
+ Thu Jun 01 00:00:00 2006 EDT |     4
+ Sat Jul 01 00:00:00 2006 EDT |     4
+ Tue Aug 01 00:00:00 2006 EDT |     4
+ Fri Sep 01 00:00:00 2006 EDT |     6
+ Sun Oct 01 00:00:00 2006 EDT |     4
+ Wed Nov 01 00:00:00 2006 EST |     4
+ Fri Dec 01 00:00:00 2006 EST |     4
+ Mon Jan 01 00:00:00 2007 EST |     4
+ Thu Feb 01 00:00:00 2007 EST |     4
+ Thu Mar 01 00:00:00 2007 EST |     6
+ Sun Apr 01 00:00:00 2007 EDT |     4
+ Tue May 01 00:00:00 2007 EDT |     2
+ Fri Jun 01 00:00:00 2007 EDT |     6
+ Sun Jul 01 00:00:00 2007 EDT |     4
+ Wed Aug 01 00:00:00 2007 EDT |     4
+ Sat Sep 01 00:00:00 2007 EDT |     6
+ Mon Oct 01 00:00:00 2007 EDT |     4
+ Thu Nov 01 00:00:00 2007 EDT |     2
+ Sat Dec 01 00:00:00 2007 EST |     6
+ Tue Jan 01 00:00:00 2008 EST |     4
+ Fri Feb 01 00:00:00 2008 EST |     4
+ Sat Mar 01 00:00:00 2008 EST |     6
+ Tue Apr 01 00:00:00 2008 EDT |     2
+ Thu May 01 00:00:00 2008 EDT |     5
+ Sun Jun 01 00:00:00 2008 EDT |     5
+ Tue Jul 01 00:00:00 2008 EDT |     4
+ Fri Aug 01 00:00:00 2008 EDT |     6
+ Mon Sep 01 00:00:00 2008 EDT |     4
+ Wed Oct 01 00:00:00 2008 EDT |     2
+ Sat Nov 01 00:00:00 2008 EDT |     6
+ Mon Dec 01 00:00:00 2008 EST |     4
+ Thu Jan 01 00:00:00 2009 EST |     4
+ Sun Feb 01 00:00:00 2009 EST |     5
+ Sun Mar 01 00:00:00 2009 EST |     3
+ Wed Apr 01 00:00:00 2009 EDT |     4
+ Fri May 01 00:00:00 2009 EDT |     6
+ Mon Jun 01 00:00:00 2009 EDT |     4
+ Wed Jul 01 00:00:00 2009 EDT |     4
+ Sat Aug 01 00:00:00 2009 EDT |     6
+ Tue Sep 01 00:00:00 2009 EDT |     2
+ Thu Oct 01 00:00:00 2009 EDT |     4
+ Sun Nov 01 00:00:00 2009 EDT |     6
+ Tue Dec 01 00:00:00 2009 EST |     4
+ Fri Jan 01 00:00:00 2010 EST |     4
+ Mon Feb 01 00:00:00 2010 EST |     4
+ Mon Mar 01 00:00:00 2010 EST |     4
+ Thu Apr 01 00:00:00 2010 EDT |     4
+ Sat May 01 00:00:00 2010 EDT |     6
+ Tue Jun 01 00:00:00 2010 EDT |     4
+ Thu Jul 01 00:00:00 2010 EDT |     4
+ Sun Aug 01 00:00:00 2010 EDT |     4
+ Wed Sep 01 00:00:00 2010 EDT |     4
+ Fri Oct 01 00:00:00 2010 EDT |     4
+ Mon Nov 01 00:00:00 2010 EDT |     6
+ Wed Dec 01 00:00:00 2010 EST |     4
+ Sat Jan 01 00:00:00 2011 EST |     4
+ Tue Feb 01 00:00:00 2011 EST |     4
+ Tue Mar 01 00:00:00 2011 EST |     4
+ Fri Apr 01 00:00:00 2011 EDT |     4
+ Sun May 01 00:00:00 2011 EDT |     6
+ Wed Jun 01 00:00:00 2011 EDT |     4
+ Fri Jul 01 00:00:00 2011 EDT |     2
+ Mon Aug 01 00:00:00 2011 EDT |     6
+ Thu Sep 01 00:00:00 2011 EDT |     4
+ Sat Oct 01 00:00:00 2011 EDT |     5
+ Tue Nov 01 00:00:00 2011 EDT |     5
+ Thu Dec 01 00:00:00 2011 EST |     4
+ Sun Jan 01 00:00:00 2012 EST |     4
+ Wed Feb 01 00:00:00 2012 EST |     4
+ Thu Mar 01 00:00:00 2012 EST |     4
+ Sun Apr 01 00:00:00 2012 EDT |     5
+ Tue May 01 00:00:00 2012 EDT |     5
+ Fri Jun 01 00:00:00 2012 EDT |     2
+ Sun Jul 01 00:00:00 2012 EDT |     6
+ Wed Aug 01 00:00:00 2012 EDT |     4
+ Sat Sep 01 00:00:00 2012 EDT |     4
+ Mon Oct 01 00:00:00 2012 EDT |     6
+ Thu Nov 01 00:00:00 2012 EDT |     4
+ Sat Dec 01 00:00:00 2012 EST |     2
+ Tue Jan 01 00:00:00 2013 EST |     6
+ Fri Feb 01 00:00:00 2013 EST |     4
+ Fri Mar 01 00:00:00 2013 EST |     4
+ Mon Apr 01 00:00:00 2013 EDT |     6
+ Wed May 01 00:00:00 2013 EDT |     2
+ Sat Jun 01 00:00:00 2013 EDT |     4
+ Mon Jul 01 00:00:00 2013 EDT |     6
+ Thu Aug 01 00:00:00 2013 EDT |     4
+ Sun Sep 01 00:00:00 2013 EDT |     4
+ Tue Oct 01 00:00:00 2013 EDT |     6
+ Fri Nov 01 00:00:00 2013 EDT |     2
+ Sun Dec 01 00:00:00 2013 EST |     4
+ Wed Jan 01 00:00:00 2014 EST |     6
+ Sat Feb 01 00:00:00 2014 EST |     4
+ Sat Mar 01 00:00:00 2014 EST |     4
+ Tue Apr 01 00:00:00 2014 EDT |     4
+ Thu May 01 00:00:00 2014 EDT |     4
+ Sun Jun 01 00:00:00 2014 EDT |     4
+ Tue Jul 01 00:00:00 2014 EDT |     6
+ Fri Aug 01 00:00:00 2014 EDT |     4
+ Mon Sep 01 00:00:00 2014 EDT |     4
+ Wed Oct 01 00:00:00 2014 EDT |     4
+ Sat Nov 01 00:00:00 2014 EDT |     4
+ Mon Dec 01 00:00:00 2014 EST |     5
+ Thu Jan 01 00:00:00 2015 EST |     5
+ Sun Feb 01 00:00:00 2015 EST |     4
+ Sun Mar 01 00:00:00 2015 EST |     4
+ Wed Apr 01 00:00:00 2015 EDT |     4
+ Fri May 01 00:00:00 2015 EDT |     4
+ Mon Jun 01 00:00:00 2015 EDT |     4
+ Wed Jul 01 00:00:00 2015 EDT |     6
+ Sat Aug 01 00:00:00 2015 EDT |     4
+ Tue Sep 01 00:00:00 2015 EDT |     3
+ Thu Oct 01 00:00:00 2015 EDT |     5
+ Sun Nov 01 00:00:00 2015 EDT |     4
+ Tue Dec 01 00:00:00 2015 EST |     6
+ Fri Jan 01 00:00:00 2016 EST |     4
+ Mon Feb 01 00:00:00 2016 EST |     4
+ Tue Mar 01 00:00:00 2016 EST |     4
+ Fri Apr 01 00:00:00 2016 EDT |     4
+ Sun May 01 00:00:00 2016 EDT |     4
+ Wed Jun 01 00:00:00 2016 EDT |     6
+ Fri Jul 01 00:00:00 2016 EDT |     4
+ Mon Aug 01 00:00:00 2016 EDT |     2
+ Thu Sep 01 00:00:00 2016 EDT |     6
+ Sat Oct 01 00:00:00 2016 EDT |     4
+ Tue Nov 01 00:00:00 2016 EDT |     4
+ Thu Dec 01 00:00:00 2016 EST |     6
+ Sun Jan 01 00:00:00 2017 EST |     4
+ Wed Feb 01 00:00:00 2017 EST |     2
+ Wed Mar 01 00:00:00 2017 EST |     6
+ Sat Apr 01 00:00:00 2017 EDT |     4
+ Mon May 01 00:00:00 2017 EDT |     4
+ Thu Jun 01 00:00:00 2017 EDT |     6
+ Sat Jul 01 00:00:00 2017 EDT |     2
+ Tue Aug 01 00:00:00 2017 EDT |     4
+ Fri Sep 01 00:00:00 2017 EDT |     6
+ Sun Oct 01 00:00:00 2017 EDT |     4
+ Wed Nov 01 00:00:00 2017 EDT |     4
+ Fri Dec 01 00:00:00 2017 EST |     6
+ Mon Jan 01 00:00:00 2018 EST |     2
+ Thu Feb 01 00:00:00 2018 EST |     4
+ Thu Mar 01 00:00:00 2018 EST |     6
+ Sun Apr 01 00:00:00 2018 EDT |     4
+ Tue May 01 00:00:00 2018 EDT |     4
+ Fri Jun 01 00:00:00 2018 EDT |     4
+ Sun Jul 01 00:00:00 2018 EDT |     4
+ Wed Aug 01 00:00:00 2018 EDT |     5
+ Sat Sep 01 00:00:00 2018 EDT |     5
+ Mon Oct 01 00:00:00 2018 EDT |     4
+ Thu Nov 01 00:00:00 2018 EDT |     5
+ Sat Dec 01 00:00:00 2018 EST |     3
+ Tue Jan 01 00:00:00 2019 EST |     4
+ Fri Feb 01 00:00:00 2019 EST |     4
+ Fri Mar 01 00:00:00 2019 EST |     6
+ Mon Apr 01 00:00:00 2019 EDT |     4
+ Wed May 01 00:00:00 2019 EDT |     4
+ Sat Jun 01 00:00:00 2019 EDT |     4
+ Mon Jul 01 00:00:00 2019 EDT |     4
+ Thu Aug 01 00:00:00 2019 EDT |     6
+ Sun Sep 01 00:00:00 2019 EDT |     4
+ Tue Oct 01 00:00:00 2019 EDT |     4
+ Fri Nov 01 00:00:00 2019 EDT |     4
+ Sun Dec 01 00:00:00 2019 EST |     4
+ Wed Jan 01 00:00:00 2020 EST |     4
+ Sat Feb 01 00:00:00 2020 EST |     6
+ Sun Mar 01 00:00:00 2020 EST |     4
+ Wed Apr 01 00:00:00 2020 EDT |     4
+ Fri May 01 00:00:00 2020 EDT |     4
+ Mon Jun 01 00:00:00 2020 EDT |     4
+ Wed Jul 01 00:00:00 2020 EDT |     4
+ Sat Aug 01 00:00:00 2020 EDT |     6
+ Tue Sep 01 00:00:00 2020 EDT |     4
+ Thu Oct 01 00:00:00 2020 EDT |     2
+ Sun Nov 01 00:00:00 2020 EDT |     6
+ Tue Dec 01 00:00:00 2020 EST |     4
+ Fri Jan 01 00:00:00 2021 EST |     6
+ Mon Feb 01 00:00:00 2021 EST |     5
+ Mon Mar 01 00:00:00 2021 EST |     4
+ Thu Apr 01 00:00:00 2021 EDT |     2
+ Sat May 01 00:00:00 2021 EDT |     6
+ Tue Jun 01 00:00:00 2021 EDT |     4
+ Thu Jul 01 00:00:00 2021 EDT |     4
+ Sun Aug 01 00:00:00 2021 EDT |     6
+ Wed Sep 01 00:00:00 2021 EDT |     2
+ Fri Oct 01 00:00:00 2021 EDT |     5
+ Mon Nov 01 00:00:00 2021 EDT |     5
+ Wed Dec 01 00:00:00 2021 EST |     4
+ Sat Jan 01 00:00:00 2022 EST |     6
+ Tue Feb 01 00:00:00 2022 EST |     4
+ Tue Mar 01 00:00:00 2022 EST |     2
+ Fri Apr 01 00:00:00 2022 EDT |     4
+ Sun May 01 00:00:00 2022 EDT |     6
+ Wed Jun 01 00:00:00 2022 EDT |     4
+ Fri Jul 01 00:00:00 2022 EDT |     5
+ Mon Aug 01 00:00:00 2022 EDT |     3
+ Thu Sep 01 00:00:00 2022 EDT |     4
+ Sat Oct 01 00:00:00 2022 EDT |     6
+ Tue Nov 01 00:00:00 2022 EDT |     4
+ Thu Dec 01 00:00:00 2022 EST |     4
+ Sun Jan 01 00:00:00 2023 EST |     6
+ Wed Feb 01 00:00:00 2023 EST |     2
+ Wed Mar 01 00:00:00 2023 EST |     4
+ Sat Apr 01 00:00:00 2023 EDT |     5
+ Mon May 01 00:00:00 2023 EDT |     5
+ Thu Jun 01 00:00:00 2023 EDT |     4
+ Sat Jul 01 00:00:00 2023 EDT |     4
+ Tue Aug 01 00:00:00 2023 EDT |     4
+ Fri Sep 01 00:00:00 2023 EDT |     4
+ Sun Oct 01 00:00:00 2023 EDT |     6
+ Wed Nov 01 00:00:00 2023 EDT |     4
+ Fri Dec 01 00:00:00 2023 EST |     4
+ Mon Jan 01 00:00:00 2024 EST |     4
+ Thu Feb 01 00:00:00 2024 EST |     5
+ Fri Mar 01 00:00:00 2024 EST |     6
+ Mon Apr 01 00:00:00 2024 EDT |     6
+ Wed May 01 00:00:00 2024 EDT |     4
+ Sat Jun 01 00:00:00 2024 EDT |     4
+ Mon Jul 01 00:00:00 2024 EDT |     4
+ Thu Aug 01 00:00:00 2024 EDT |     4
+ Sun Sep 01 00:00:00 2024 EDT |     4
+ Tue Oct 01 00:00:00 2024 EDT |     6
+ Fri Nov 01 00:00:00 2024 EDT |     6
+ Sun Dec 01 00:00:00 2024 EST |     4
+ Wed Jan 01 00:00:00 2025 EST |     5
+ Sat Feb 01 00:00:00 2025 EST |     4
+ Sat Mar 01 00:00:00 2025 EST |     4
+ Tue Apr 01 00:00:00 2025 EDT |     6
+ Thu May 01 00:00:00 2025 EDT |     4
+ Sun Jun 01 00:00:00 2025 EDT |     2
+ Tue Jul 01 00:00:00 2025 EDT |     6
+ Fri Aug 01 00:00:00 2025 EDT |     4
+ Mon Sep 01 00:00:00 2025 EDT |     5
+ Wed Oct 01 00:00:00 2025 EDT |     5
+ Sat Nov 01 00:00:00 2025 EDT |     2
+ Mon Dec 01 00:00:00 2025 EST |     6
+ Thu Jan 01 00:00:00 2026 EST |     4
+ Sun Feb 01 00:00:00 2026 EST |     4
+ Sun Mar 01 00:00:00 2026 EST |     5
+ Wed Apr 01 00:00:00 2026 EDT |     5
+ Fri May 01 00:00:00 2026 EDT |     2
+ Mon Jun 01 00:00:00 2026 EDT |     5
+ Wed Jul 01 00:00:00 2026 EDT |     5
+ Sat Aug 01 00:00:00 2026 EDT |     4
+ Tue Sep 01 00:00:00 2026 EDT |     6
+ Thu Oct 01 00:00:00 2026 EDT |     2
+ Sun Nov 01 00:00:00 2026 EDT |     4
+ Tue Dec 01 00:00:00 2026 EST |     6
+ Fri Jan 01 00:00:00 2027 EST |     4
+ Mon Feb 01 00:00:00 2027 EST |     4
+ Mon Mar 01 00:00:00 2027 EST |     6
+ Thu Apr 01 00:00:00 2027 EDT |     2
+ Sat May 01 00:00:00 2027 EDT |     4
+ Tue Jun 01 00:00:00 2027 EDT |     6
+ Thu Jul 01 00:00:00 2027 EDT |     4
+ Sun Aug 01 00:00:00 2027 EDT |     4
+ Wed Sep 01 00:00:00 2027 EDT |     4
+ Fri Oct 01 00:00:00 2027 EDT |     4
+ Mon Nov 01 00:00:00 2027 EDT |     4
+ Wed Dec 01 00:00:00 2027 EST |     6
+ Sat Jan 01 00:00:00 2028 EST |     4
+ Tue Feb 01 00:00:00 2028 EST |     4
+ Wed Mar 01 00:00:00 2028 EST |     4
+ Sat Apr 01 00:00:00 2028 EDT |     4
+ Mon May 01 00:00:00 2028 EDT |     4
+ Thu Jun 01 00:00:00 2028 EDT |     6
+ Sat Jul 01 00:00:00 2028 EDT |     4
+ Tue Aug 01 00:00:00 2028 EDT |     4
+ Fri Sep 01 00:00:00 2028 EDT |     4
+ Sun Oct 01 00:00:00 2028 EDT |     4
+ Wed Nov 01 00:00:00 2028 EDT |     5
+ Fri Dec 01 00:00:00 2028 EST |     5
+ Mon Jan 01 00:00:00 2029 EST |     4
+ Thu Feb 01 00:00:00 2029 EST |     2
+ Thu Mar 01 00:00:00 2029 EST |     6
+ Sun Apr 01 00:00:00 2029 EDT |     4
+ Tue May 01 00:00:00 2029 EDT |     5
+ Fri Jun 01 00:00:00 2029 EDT |     5
+ Sun Jul 01 00:00:00 2029 EDT |     4
+ Wed Aug 01 00:00:00 2029 EDT |     4
+ Sat Sep 01 00:00:00 2029 EDT |     4
+ Mon Oct 01 00:00:00 2029 EDT |     4
+ Thu Nov 01 00:00:00 2029 EDT |     6
+ Sat Dec 01 00:00:00 2029 EST |     4
+ Tue Jan 01 00:00:00 2030 EST |     2
+ Fri Feb 01 00:00:00 2030 EST |     5
+ Fri Mar 01 00:00:00 2030 EST |     5
+ Mon Apr 01 00:00:00 2030 EDT |     4
+ Wed May 01 00:00:00 2030 EDT |     6
+ Sat Jun 01 00:00:00 2030 EDT |     4
+ Mon Jul 01 00:00:00 2030 EDT |     2
+ Thu Aug 01 00:00:00 2030 EDT |     6
+ Sun Sep 01 00:00:00 2030 EDT |     4
+ Tue Oct 01 00:00:00 2030 EDT |     4
+ Fri Nov 01 00:00:00 2030 EDT |     6
+ Sun Dec 01 00:00:00 2030 EST |     2
+ Wed Jan 01 00:00:00 2031 EST |     4
+ Sat Feb 01 00:00:00 2031 EST |     6
+ Sat Mar 01 00:00:00 2031 EST |     4
+ Tue Apr 01 00:00:00 2031 EDT |     4
+ Thu May 01 00:00:00 2031 EDT |     6
+ Sun Jun 01 00:00:00 2031 EDT |     2
+ Tue Jul 01 00:00:00 2031 EDT |     4
+ Fri Aug 01 00:00:00 2031 EDT |     6
+ Mon Sep 01 00:00:00 2031 EDT |     4
+ Wed Oct 01 00:00:00 2031 EDT |     4
+ Sat Nov 01 00:00:00 2031 EDT |     4
+ Mon Dec 01 00:00:00 2031 EST |     4
+ Thu Jan 01 00:00:00 2032 EST |     5
+ Sun Feb 01 00:00:00 2032 EST |     5
+ Mon Mar 01 00:00:00 2032 EST |     4
+ Thu Apr 01 00:00:00 2032 EDT |     4
+ Sat May 01 00:00:00 2032 EDT |     4
+ Tue Jun 01 00:00:00 2032 EDT |     4
+ Thu Jul 01 00:00:00 2032 EDT |     5
+ Sun Aug 01 00:00:00 2032 EDT |     5
+ Wed Sep 01 00:00:00 2032 EDT |     4
+ Fri Oct 01 00:00:00 2032 EDT |     4
+ Wed Dec 01 00:00:00 9999 EST |     1
+ infinity                     |     1
+                              |   154
+(402 rows)
+
+SET quicksilver.route = auto;
+SELECT id FROM t_time WHERE d < tz AND id BETWEEN 9001 AND 9016 ORDER BY id;
+  id  
+------
+ 9001
+ 9002
+ 9006
+ 9007
+ 9008
+ 9009
+ 9010
+ 9011
+ 9012
+ 9014
+ 9015
+(11 rows)
+
+:last
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 1 rows from mirrored tables, over 0
+(1 row)
+
+SET quicksilver.route = heap;
+SELECT id FROM t_time WHERE d < tz AND id BETWEEN 9001 AND 9016 ORDER BY id;
+  id  
+------
+ 9001
+ 9002
+ 9006
+ 9007
+ 9008
+ 9009
+ 9010
+ 9011
+ 9012
+ 9014
+ 9015
+(11 rows)
+
+SET quicksilver.route = auto;
+-- 6. a plan with a folded now(), kept by a prepared statement, run in the next transaction: the
+--    heap answers, and says why (the plan's value was read in the transaction it was made in)
+SET TimeZone = 'UTC';
+SET plan_cache_mode = force_generic_plan;
+PREPARE tf_now AS SELECT count(*) FROM t_time WHERE tz < now() + interval '1000 years';
+EXECUTE tf_now;
+ count 
+-------
+  1832
+(1 row)
+
+:last
+  side  | reason |                 detail                 
+--------+--------+----------------------------------------
+ mirror | routed | 1815 rows from mirrored tables, over 0
+(1 row)
+
+EXECUTE tf_now;
+ count 
+-------
+  1832
+(1 row)
+
+:last
+ side |                                    reason                                     |                        detail                        
+------+-------------------------------------------------------------------------------+------------------------------------------------------
+ heap | a time value folded at plan time was made in another transaction or time zone | folded in another transaction (now() was read there)
+(1 row)
+
+SET quicksilver.route = heap;
+EXECUTE tf_now;
+ count 
+-------
+  1832
+(1 row)
+
+SET quicksilver.route = auto;
+DEALLOCATE tf_now;
+-- 7. a plan folded in UTC, run in New York: the zone it was folded in is checked, and the heap answers
+PREPARE tf_zone AS SELECT id FROM t_time
+  WHERE tz >= timestamptz '2024-06-01 00:00:00+00' - interval '1 month' AND id BETWEEN 9001 AND 9016 ORDER BY id;
+SET TimeZone = 'UTC';
+EXECUTE tf_zone;
+  id  
+------
+ 9002
+ 9003
+ 9009
+ 9010
+ 9014
+(5 rows)
+
+:last
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 1 rows from mirrored tables, over 0
+(1 row)
+
+SET TimeZone = 'America/New_York';
+EXECUTE tf_zone;
+  id  
+------
+ 9002
+ 9003
+ 9009
+ 9010
+ 9014
+(5 rows)
+
+:last
+ side |                                    reason                                     |                             detail                             
+------+-------------------------------------------------------------------------------+----------------------------------------------------------------
+ heap | a time value folded at plan time was made in another transaction or time zone | folded in time zone "UTC", the session's is "America/New_York"
+(1 row)
+
+SET quicksilver.route = heap;
+EXECUTE tf_zone;
+  id  
+------
+ 9002
+ 9003
+ 9009
+ 9010
+ 9014
+(5 rows)
+
+SET quicksilver.route = auto;
+DEALLOCATE tf_zone;
+RESET plan_cache_mode;
+-- 8. infinity and current_date: folded, and the answer is the heap's
+SET TimeZone = 'UTC';
+SELECT id, tz FROM t_time WHERE tz >= timestamptz 'infinity' - interval '1 day' ORDER BY id;
+  id  |    tz    
+------+----------
+ 9003 | infinity
+(1 row)
+
+:last
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 1 rows from mirrored tables, over 0
+(1 row)
+
+SELECT count(*) FROM t_time WHERE d <= current_date AND id < 9000;
+ count 
+-------
+  1539
+(1 row)
+
+:last
+  side  | reason |                 detail                 
+--------+--------+----------------------------------------
+ mirror | routed | 1554 rows from mirrored tables, over 0
+(1 row)
+
+SET quicksilver.route = heap;
+SELECT count(*) FROM t_time WHERE d <= current_date AND id < 9000;
+ count 
+-------
+  1539
+(1 row)
+
+SET quicksilver.route = auto;
+-- 9. what stays on the heap, and why: a column minus an interval, date minus date, extract, a volatile clock
+SELECT count(*) FROM t_time WHERE tz - interval '1 day' < tz;
+ count 
+-------
+  1832
+(1 row)
+
+:last
+ side |             reason             |                               detail                                
+------+--------------------------------+---------------------------------------------------------------------
+ heap | construct not on the allowlist | operator pg_catalog.-(timestamp with time zone,interval) and 1 more
+(1 row)
+
+SELECT count(*) FROM t_time WHERE d - d > 0 AND id < 9000;
+ count 
+-------
+     0
+(1 row)
+
+:last
+ side |             reason             |                         detail                         
+------+--------------------------------+--------------------------------------------------------
+ heap | construct not on the allowlist | operator pg_catalog.-(pg_catalog.date,pg_catalog.date)
+(1 row)
+
+SELECT count(*) FROM t_time WHERE extract(year FROM d) = 2024;
+ count 
+-------
+    57
+(1 row)
+
+:last
+ side |             reason             |                             detail                             
+------+--------------------------------+----------------------------------------------------------------
+ heap | construct not on the allowlist | function pg_catalog."extract"(pg_catalog.text,pg_catalog.date)
+(1 row)
+
+SELECT count(*) FROM t_time WHERE clock_timestamp() > tz AND id < 9000;
+ count 
+-------
+  1819
+(1 row)
+
+:last
+ side |             reason             |                detail                 
+------+--------------------------------+---------------------------------------
+ heap | construct not on the allowlist | function pg_catalog.clock_timestamp()
+(1 row)
+
+SET search_path = public;

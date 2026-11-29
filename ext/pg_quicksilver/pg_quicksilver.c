@@ -56,6 +56,7 @@
 #include "nodes/makefuncs.h"
 #include "nodes/nodeFuncs.h"
 #include "nodes/queryjumble.h"
+#include "optimizer/clauses.h"
 #include "optimizer/optimizer.h"
 #include "optimizer/planner.h"
 #include "parser/parse_func.h"
@@ -117,6 +118,8 @@ PG_MODULE_MAGIC;
 /* what a decision depends on in the session TimeZone (custom_private: the eighth element) */
 #define QS_ZONE_USED	1
 #define QS_ZONE_HOUR	2
+/* the statement casts a date to timestamptz (timestamptz(date)): the "timezone_date" table admits the zone */
+#define QS_ZONE_CAST	4
 /* The role the mirror side runs as; created by pg_quicksilver--0.1.sql (docs/40, "Ordinary roles") */
 #define QS_MIRROR_ROLE		"quicksilver_mirror_reader"
 
@@ -216,6 +219,7 @@ typedef enum
 	QR_JOIN_INCOMPLETE,
 	QR_TIMEZONE,
 	QR_NOT_STANDBY,
+	QR_FOLDED_TIME,
 	QR_NREASONS
 } QsReason;
 
@@ -243,6 +247,7 @@ static const char *const qs_reason_names[QR_NREASONS] = {
 	"a join domain column is not complete on this node",
 	"the session time zone is not proven for this statement",
 	"this node is not a standby: its mirror is no longer fed",
+	"a time value folded at plan time was made in another transaction or time zone",
 };
 
 /* ---------------------------------------------------------------- shared memory */
@@ -401,6 +406,7 @@ typedef struct QsAllowEntry
 	bool		zone;			/* function: its result depends on the session TimeZone; see qs_check_zone */
 	bool		constpos;		/* function: exact only with constant positions (substring) */
 	bool		bucket;			/* function: width_bucket over integer constants; see qs_check_bucket */
+	bool		zone_cast;		/* function: a date-to-timestamptz conversion; the "timezone_date" table admits the zone */
 } QsAllowEntry;
 
 typedef struct QsNameEntry
@@ -507,6 +513,8 @@ static bool qs_join_domains = true;	/* quicksilver.join_domains */
 static int	qs_join_keys_now = 0;	/* rewritten by the decision being made: EXPLAIN */
 static List *qs_join_used_now = NIL;	/* the join domain columns those rewrites compare: (heap oid, column) */
 static int	qs_zone_flags_now = 0;	/* the decision being made: QS_ZONE_* of the time zone it depends on */
+static char *qs_fold_zone_now = NULL;	/* the TimeZone the decision folded in, if it folded a stable value (qs_fold_stamp) */
+static char *qs_fold_xact_now = NULL;	/* the transaction the decision folded in (start:lxid), if it read the clock */
 
 /*
  * The one operator the rewrite compares companions with: =(bigint,bigint), and
@@ -748,6 +756,7 @@ typedef struct QsWalk
 	bool		zone_used;		/* a time-zone dependent function is in the statement */
 	bool		zone_hour;	/* ... and one of them truncates to the hour */
 	bool		bucket_used;	/* a width_bucket is in the statement: qs_bucket_mutator rewrites it */
+	bool		zone_cast;	/* ... or converts a date to timestamptz (QS_ZONE_CAST) */
 } QsWalk;
 
 static void
@@ -946,6 +955,24 @@ qs_load_allowlist(Snapshot snap)
 			}
 			continue;
 		}
+		if (strcmp(kind, "timezone_date") == 0)
+		{
+			/*
+			 * A time zone in which date-to-timestamptz agrees with the mirror's
+			 * (validate/tz_date.py): "timezone_date:<zone>". Read by qs_check_zone_cast and qs_zone_check.
+			 */
+			char		name[64];
+
+			if (strlen(ident) > 40)
+			{
+				qs_problem("%s %s: cannot be allowlisted", kind, ident);
+				continue;
+			}
+			memset(name, 0, sizeof(name));
+			snprintf(name, sizeof(name), "timezone_date:%s", ident);
+			hash_search(qs_name_hash, name, HASH_ENTER, NULL);
+			continue;
+		}
 		if (strcmp(kind, "node") == 0 || strcmp(kind, "feature") == 0)
 		{
 			char		name[64];
@@ -1051,6 +1078,7 @@ qs_load_allowlist(Snapshot snap)
 		e->zone = qs_array_has(slot, 5, "zone");
 		e->constpos = qs_array_has(slot, 5, "constpos");
 		e->bucket = qs_array_has(slot, 5, "bucket");
+		e->zone_cast = qs_array_has(slot, 5, "zonecast");
 	}
 done:
 	ExecDropSingleTupleTableSlot(slot);
@@ -1069,6 +1097,7 @@ static QsAllowEntry *qs_allow_lookup(QsAllowKind kind, Oid oid, Oid oid2);
 static bool qs_must_rethrow(int sqlerrcode);
 static bool qs_mirror_error_ok(ErrorData *ed);
 static void qs_rethrow(ErrorData *ed);
+static bool qs_fold_check(const char *zone_then, const char *xact_then, char *why, size_t whylen);
 
 /* How a mirror column of type (mtype, mmod) becomes the heap's (htype, hmod). */
 static bool
@@ -2636,6 +2665,7 @@ qs_mirror_key_now(void)
 			h = qs_fp_bytes(h, &e->zone, sizeof(bool));
 			h = qs_fp_bytes(h, &e->bucket, sizeof(bool));
 			h = qs_fp_bytes(h, &e->constpos, sizeof(bool));
+			h = qs_fp_bytes(h, &e->zone_cast, sizeof(bool));
 			sum += h;
 		}
 	}
@@ -3276,6 +3306,23 @@ qs_check_zone(QsWalk *w, FuncExpr *f, const char *name)
 }
 
 /*
+ * timestamptz(date) (the implicit cast under date_trunc('month', a date), or a comparison of a date
+ * with a timestamptz) takes its time zone from the session: PostgreSQL makes local midnight of the
+ * date, DuckDB does the same in its own TimeZone. Admitted only in a zone the "timezone_date" table
+ * names (validate/tz_date.py), and the zone is checked again when the plan runs (QS_ZONE_CAST).
+ */
+static void
+qs_check_zone_cast(QsWalk *w, const char *kind, const char *name)
+{
+	const char *zone = GetConfigOption("TimeZone", true, false);
+
+	w->zone_cast = true;
+	if (zone == NULL || strlen(zone) > 40 || !qs_name_allowed("timezone_date", zone))
+		qs_add(w, kind, name,
+			   psprintf("time zone \"%s\" is not proven for dates", zone ? zone : "?"));
+}
+
+/*
  * May a routed statement with these flags run in this session? The session's
  * zone must be admitted (qs_zone_ok), and DuckDB's TimeZone must be that zone:
  * pg_duckdb sets it whenever the session's changes (its GUC hook), and the
@@ -3288,8 +3335,17 @@ qs_zone_check(int flags, char *why, size_t whylen)
 	const char *zone;
 	char		sql[320];
 
-	if (!qs_zone_ok((flags & QS_ZONE_HOUR) != 0, why, whylen))
+	if ((flags & QS_ZONE_USED) && !qs_zone_ok((flags & QS_ZONE_HOUR) != 0, why, whylen))
 		return false;
+	if (flags & QS_ZONE_CAST)
+	{
+		zone = GetConfigOption("TimeZone", true, false);
+		if (zone == NULL || strlen(zone) > 40 || !qs_name_allowed("timezone_date", zone))
+		{
+			snprintf(why, whylen, "time zone \"%s\" is not proven for dates (timestamptz(date))", zone ? zone : "?");
+			return false;
+		}
+	}
 	zone = GetConfigOption("TimeZone", true, false);
 	snprintf(sql, sizeof(sql),
 			 "SELECT CASE WHEN current_setting('TimeZone') = '%s' THEN 1 "
@@ -4073,6 +4129,8 @@ qs_expr_walker(Node *node, void *context)
 				qs_check_oper(w, op->opno, op->inputcollid);
 				if (op->opretset)
 					qs_add(w, "feature", "srf", NULL);
+				if (e && e->zone_cast)
+					qs_check_zone_cast(w, "operator", format_operator_extended(op->opno, FORMAT_OPERATOR_FORCE_QUALIFY));
 				if (e && e->cmp)
 				{
 					ListCell   *la;
@@ -4167,6 +4225,8 @@ qs_expr_walker(Node *node, void *context)
 					w->bucket_used = true;
 					qs_check_bucket(w, f, format_procedure_extended(f->funcid, FORMAT_PROC_FORCE_QUALIFY));
 				}
+				if (e && e->zone_cast)
+					qs_check_zone_cast(w, "function", format_procedure_extended(f->funcid, FORMAT_PROC_FORCE_QUALIFY));
 				if (e && e->cmp_only)
 					qs_add(w, "function", format_procedure_extended(f->funcid, FORMAT_PROC_FORCE_QUALIFY),
 						   "exact only as the operand of a comparison");
@@ -5814,6 +5874,8 @@ typedef struct QsScanState
 	CustomScanState css;
 	int			join_keys;		/* join keys rewritten to companions in the mirror statement */
 	int			zone_flags;		/* QS_ZONE_*: the statement depends on the session TimeZone */
+	char	   *fold_zone;		/* the TimeZone a folded time value was made in ("": none; qs_fold_check) */
+	char	   *fold_xact;		/* the transaction a folded now() was read in ("": none) */
 	PlanState  *mirror_ps;
 	PlanState  *heap_ps;
 	Plan	   *mirror_plan;
@@ -6062,6 +6124,9 @@ qs_combine(PlannedStmt *heap, PlannedStmt *mirror, uint64 queryid, const char *r
 	cs->custom_private = lappend(cs->custom_private, qs_join_used_now);
 	/* eighth: what the statement depends on in the session TimeZone (QS_ZONE_*) */
 	cs->custom_private = lappend(cs->custom_private, makeInteger(qs_zone_flags_now));
+	/* ninth and tenth: the TimeZone and the transaction a folded time value was made in ("" if none; qs_fold_check) */
+	cs->custom_private = lappend(cs->custom_private, makeString(qs_fold_zone_now ? pstrdup(qs_fold_zone_now) : pstrdup("")));
+	cs->custom_private = lappend(cs->custom_private, makeString(qs_fold_xact_now ? pstrdup(qs_fold_xact_now) : pstrdup("")));
 	cs->methods = &qs_scan_methods;
 
 	heap->planTree = (Plan *) cs;
@@ -6513,6 +6578,8 @@ qs_begin_scan(CustomScanState *node, EState *estate, int eflags)
 	st->join_keys = list_length(cs->custom_private) > 5 ? intVal(list_nth(cs->custom_private, 5)) : 0;
 	st->zone_flags = list_length(cs->custom_private) > 7 ? intVal(list_nth(cs->custom_private, 7)) : 0;
 	st->queryid = strtou64(strVal(lfourth(cs->custom_private)), NULL, 10);
+	st->fold_zone = list_length(cs->custom_private) > 8 ? strVal(list_nth(cs->custom_private, 8)) : "";
+	st->fold_xact = list_length(cs->custom_private) > 9 ? strVal(list_nth(cs->custom_private, 9)) : "";
 	st->side = 0;
 
 	/* the heap side is initialised first: it is the one that must always work */
@@ -6628,6 +6695,25 @@ qs_begin_scan(CustomScanState *node, EState *estate, int eflags)
 					 errdetail("%s", qs_attach_problem)));
 		qs_to_heap(st, QR_LAKE_NOT_ATTACHED, qs_attach_problem);
 		return;
+	}
+	if (st->fold_zone[0] != '\0' || st->fold_xact[0] != '\0')
+	{
+		char		fwhy[QS_DETAIL_LEN];
+
+		/*
+		 * A time value was folded at plan time (qs_fold_query). A plan that is kept runs in later
+		 * transactions and sessions; then the heap computes the value, as it would have.
+		 */
+		if (!qs_fold_check(st->fold_zone, st->fold_xact, fwhy, sizeof(fwhy)))
+		{
+			if (!st->can_fallback)
+				ereport(ERROR,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("a plan made with quicksilver.allow_unsafe cannot be answered from the heap"),
+						 errdetail("%s", fwhy)));
+			qs_to_heap(st, QR_FOLDED_TIME, fwhy);
+			return;
+		}
 	}
 	if (st->zone_flags != 0)
 	{
@@ -7104,6 +7190,241 @@ qs_rels_walker(Node *node, void *context)
 	return expression_tree_walker(node, qs_rels_walker, context);
 }
 
+/* ================================================================ folding of time values */
+
+/*
+ * A date, timestamp or timestamptz expression whose operands are all constants is evaluated here,
+ * by PostgreSQL's own evaluator, and the mirror is given the value as a constant. DuckDB then
+ * never computes it, which is what the walk needs: "now() - interval '90 days'" is not an operator
+ * the allowlist can prove for a column, but its value is one PostgreSQL gives.
+ *
+ * Immutable functions and operators give the same value wherever and whenever they run. A stable
+ * one is folded only when it is named in qs_fold_proc_names (the time functions, their zone
+ * dependent casts and interval arithmetic) or is one of the SQL time functions (CURRENT_TIMESTAMP
+ * and the others): its value depends on the session TimeZone, and the transaction start for the
+ * ones that read the clock. Those plans are kept with the zone and the transaction they were
+ * folded in (qs_fold_stamp), and the routed plan runs only there (qs_fold_check); anywhere else the
+ * heap computes the value itself. Nothing else is folded.
+ *
+ * Only results of type date, timestamp and timestamptz are folded. An error (a value out of range)
+ * leaves the expression as it was, and the walk then refuses it, as it refuses any other. A
+ * cancellation is not an error to swallow.
+ */
+#define QS_FOLD_CLOCK	1		/* the value depends on the transaction start (now(), CURRENT_TIMESTAMP ...) */
+#define QS_FOLD_ZONE	2		/* the value depends on the session TimeZone */
+
+static const char *const qs_fold_proc_names[] = {
+	"now()",
+	"transaction_timestamp()",
+	"timestamptz(date)",
+	"date(timestamp with time zone)",
+	"timestamptz(timestamp without time zone)",
+	"timestamptz_pl_interval(timestamp with time zone,interval)",
+	"timestamptz_mi_interval(timestamp with time zone,interval)",
+};
+#define QS_FOLD_CLOCK_PROCS	2	/* the first two entries read the transaction start */
+static Oid	qs_fold_procs[lengthof(qs_fold_proc_names)];
+static bool qs_fold_procs_ready = false;
+static int	qs_fold_seen = 0;	/* QS_FOLD_* of the folds made by the current decision */
+
+/* the index of a stable function in qs_fold_proc_names, or -1 */
+static int
+qs_fold_stable_index(Oid funcid)
+{
+	size_t		i;
+
+	if (!qs_fold_procs_ready)
+	{
+		for (i = 0; i < lengthof(qs_fold_proc_names); i++)
+			qs_fold_procs[i] = qs_resolve(F_TO_REGPROCEDURE, qs_fold_proc_names[i]);
+		qs_fold_procs_ready = true;
+	}
+	for (i = 0; i < lengthof(qs_fold_proc_names); i++)
+		if (OidIsValid(qs_fold_procs[i]) && qs_fold_procs[i] == funcid)
+			return (int) i;
+	return -1;
+}
+
+/* the SQL time functions that are stable (zone and clock); the rest (CURRENT_USER ...) are not folded */
+static bool
+qs_fold_sqlvalue_ok(SQLValueFunctionOp op)
+{
+	switch (op)
+	{
+		case SVFOP_CURRENT_DATE:
+		case SVFOP_CURRENT_TIME:
+		case SVFOP_CURRENT_TIME_N:
+		case SVFOP_CURRENT_TIMESTAMP:
+		case SVFOP_CURRENT_TIMESTAMP_N:
+		case SVFOP_LOCALTIME:
+		case SVFOP_LOCALTIME_N:
+		case SVFOP_LOCALTIMESTAMP:
+		case SVFOP_LOCALTIMESTAMP_N:
+			return true;
+		default:
+			return false;
+	}
+}
+
+static bool
+qs_all_const(List *args)
+{
+	ListCell   *lc;
+
+	foreach(lc, args)
+		if (!IsA(lfirst(lc), Const))
+			return false;
+	return true;
+}
+
+static bool
+qs_fold_type_ok(Oid typid)
+{
+	return typid == DATEOID || typid == TIMESTAMPOID || typid == TIMESTAMPTZOID;
+}
+
+static Node *
+qs_fold_mutator(Node *node, void *context)
+{
+	Node	   *out;
+	Oid			funcid = InvalidOid;
+	int			flags = 0;
+	MemoryContext old = CurrentMemoryContext;
+	Node	   *volatile folded = NULL;
+	volatile bool failed = false;
+
+	if (node == NULL)
+		return NULL;
+	if (IsA(node, Query))
+		return (Node *) query_tree_mutator((Query *) node, qs_fold_mutator, context, 0);
+
+	/* the arguments first: a folded argument is a Const */
+	out = expression_tree_mutator(node, qs_fold_mutator, context);
+
+	if (IsA(out, OpExpr))
+	{
+		OpExpr	   *op = (OpExpr *) out;
+
+		if (op->opretset || !qs_all_const(op->args))
+			return out;
+		funcid = get_opcode(op->opno);
+	}
+	else if (IsA(out, FuncExpr))
+	{
+		FuncExpr   *f = (FuncExpr *) out;
+
+		if (f->funcretset || f->funcvariadic || !qs_all_const(f->args))
+			return out;
+		funcid = f->funcid;
+	}
+	else if (IsA(out, SQLValueFunction))
+	{
+		if (!qs_fold_sqlvalue_ok(((SQLValueFunction *) out)->op))
+			return out;
+		flags = QS_FOLD_CLOCK | QS_FOLD_ZONE;
+	}
+	else
+		return out;
+
+	if (!qs_fold_type_ok(exprType(out)))
+		return out;
+	if (OidIsValid(funcid) && get_func_prokind(funcid) == PROKIND_FUNCTION)
+	{
+		char		vol = func_volatile(funcid);
+		int			idx;
+
+		if (vol == PROVOLATILE_STABLE)
+		{
+			idx = qs_fold_stable_index(funcid);
+			if (idx < 0)
+				return out;
+			flags |= QS_FOLD_ZONE;
+			if (idx < QS_FOLD_CLOCK_PROCS)
+				flags |= QS_FOLD_CLOCK;
+		}
+		else if (vol != PROVOLATILE_IMMUTABLE)
+			return out;
+	}
+	else if (!IsA(out, SQLValueFunction))
+		return out;
+
+	PG_TRY();
+	{
+		Expr	   *e = evaluate_expr((Expr *) out, exprType(out), exprTypmod(out), exprCollation(out));
+
+		if (e != NULL && IsA(e, Const))
+			folded = (Node *) e;
+	}
+	PG_CATCH();
+	{
+		ErrorData  *ed;
+
+		MemoryContextSwitchTo(old);
+		ed = CopyErrorData();
+		if (qs_must_rethrow(ed->sqlerrcode))
+			qs_rethrow(ed);
+		FlushErrorState();
+		failed = true;
+	}
+	PG_END_TRY();
+
+	if (failed || folded == NULL)
+		return out;
+	qs_fold_seen |= flags;
+	return (Node *) folded;
+}
+
+/*
+ * Folds the time expressions of a statement the router is about to decide on (a copy: the planner
+ * has its own). Returns the folded copy.
+ */
+static Query *
+qs_fold_query(Query *q)
+{
+	qs_fold_seen = 0;
+	return (Query *) qs_fold_mutator((Node *) q, NULL);
+}
+
+/* what the decision folded, as the plan must be checked against it when it runs (qs_fold_check) */
+static void
+qs_fold_stamp(void)
+{
+	const char *zone = GetConfigOption("TimeZone", true, false);
+
+	qs_fold_zone_now = (qs_fold_seen & QS_FOLD_ZONE) && zone != NULL ? pstrdup(zone) : NULL;
+	qs_fold_xact_now = (qs_fold_seen & QS_FOLD_CLOCK) ?
+		psprintf(INT64_FORMAT ":%u", (int64) GetCurrentTransactionStartTimestamp(), MyProc->vxid.lxid) : NULL;
+}
+
+/*
+ * A plan whose folded values were made in another transaction or another TimeZone is not run: the
+ * heap computes them. Returns true if the plan may run.
+ */
+static bool
+qs_fold_check(const char *zone_then, const char *xact_then, char *why, size_t whylen)
+{
+	const char *zone_now = GetConfigOption("TimeZone", true, false);
+
+	if (zone_then[0] != '\0' && (zone_now == NULL || strcmp(zone_then, zone_now) != 0))
+	{
+		snprintf(why, whylen, "folded in time zone \"%s\", the session's is \"%s\"", zone_then,
+				 zone_now ? zone_now : "?");
+		return false;
+	}
+	if (xact_then[0] != '\0')
+	{
+		char	   *xact_now = psprintf(INT64_FORMAT ":%u", (int64) GetCurrentTransactionStartTimestamp(),
+										MyProc->vxid.lxid);
+
+		if (strcmp(xact_then, xact_now) != 0)
+		{
+			snprintf(why, whylen, "folded in another transaction (now() was read there)");
+			return false;
+		}
+	}
+	return true;
+}
+
 static PlannedStmt *
 qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOptions,
 		  ParamListInfo boundParams, bool any_other)
@@ -7136,6 +7457,12 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 	detail[0] = '\0';
 	memset(&qs_work, 0, sizeof(qs_work));
 	qs_cost(heap, &cost);
+	/*
+	 * The time expressions this decision can see as values: a copy, folded (qs_fold_query). The
+	 * heap plan is the planner's own and is not touched.
+	 */
+	orig = qs_fold_query(orig);
+	qs_fold_stamp();
 
 #define QS_HEAP(reason, det, constructs) \
 	do { qs_record(queryid, false, (reason), (det), (constructs), heap->planTree->total_cost, cost.rows); return NULL; } while (0)
@@ -7424,7 +7751,8 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 	}
 	qs_join_keys_now = join_rewrites;
 	qs_join_used_now = join_used;
-	qs_zone_flags_now = (w.zone_used ? QS_ZONE_USED : 0) | (w.zone_hour ? QS_ZONE_HOUR : 0);
+	qs_zone_flags_now = (w.zone_used ? QS_ZONE_USED : 0) | (w.zone_hour ? QS_ZONE_HOUR : 0) |
+		(w.zone_cast ? QS_ZONE_CAST : 0);
 	foreach(lc, w.mirrors)
 		heap_relids = lappend_oid(heap_relids, ((QsMirror *) lfirst(lc))->heap);
 
@@ -8208,7 +8536,7 @@ qs_check_impl(PG_FUNCTION_ARGS)
 		if (list_length(rewritten) != 1)
 			qs_add(&w, "feature", "not_select", "rewrites to several statements");
 		else
-			qs_analyse(linitial_node(Query, rewritten), &w);
+			qs_analyse(qs_fold_query(linitial_node(Query, rewritten)), &w);
 	}
 	foreach(lc, w.constructs)
 	{
