@@ -2147,11 +2147,25 @@ qs_duck_end(bool failed)
 	 * DuckDB does do is invalidate its transaction, and the next statement in
 	 * it is refused. So one is sent: if it is refused, the result that came
 	 * before it was cut short.
+	 *
+	 * The probe must be a statement; COMMIT is not one. DuckDB 2.0.1 answers
+	 * COMMIT in an invalidated transaction with success and rolls it back
+	 * silently, so a COMMIT alone would hide the cut-short result. The probe
+	 * and the COMMIT go in one call (a call costs about as much as a
+	 * statement inside it), and the probe returns no rows, which keeps the
+	 * NOTICE pg_duckdb writes for a result short. If that call fails, the
+	 * probe is sent alone: it is refused only if the transaction is invalid,
+	 * which is the cut-short case; a COMMIT that failed on a valid
+	 * transaction is ignored, as it always was.
 	 */
-	if (ok)
-		ok = qs_duck_raw("SELECT 1");
-	if (!ok || !qs_duck_raw("COMMIT"))
+	if (!ok)
 		(void) qs_duck_raw("ROLLBACK");
+	else if (!qs_duck_raw("SELECT 1 WHERE false; COMMIT"))
+	{
+		/* the probe or the COMMIT failed: the probe alone says which */
+		ok = qs_duck_raw("SELECT 1 WHERE false");
+		(void) qs_duck_raw("ROLLBACK");
+	}
 	if (ok)
 		qs_attach_open = false;
 	else if (qs_attach_open)
@@ -5545,10 +5559,13 @@ qs_trim_walker(Node *node, void *context)
  * columns the statement reads are copied and kept (renumbered, with the Vars that read them): pg_duckdb
  * writes this subquery into DuckDB's SQL each time the statement runs, and DuckDB binds all of it,
  * so a thousand-column table cost milliseconds per statement. A statement that reads no column
- * (count(*)) keeps the first. Any other shape, or a whole-row reference, takes the whole subquery.
+ * (count(*)) keeps the first. A table with join-domain companions is trimmed too, unless the statement
+ * uses their rewrite (the companions are referenced by position there). A statement with a JOIN keeps the
+ * whole subquery: its joinaliasvars name every column of each input (see qs_mirror_subquery). Any other
+ * shape, or a whole-row reference, takes the whole subquery.
  */
 static Query *
-qs_mirror_subquery(QsMirror *m, Query *q, int rti, RangeTblEntry *rte)
+qs_mirror_subquery(QsMirror *m, Query *q, int rti, RangeTblEntry *rte, bool companions)
 {
 	Query	   *sq = m->subquery;
 	QsTrim		t;
@@ -5560,7 +5577,15 @@ qs_mirror_subquery(QsMirror *m, Query *q, int rti, RangeTblEntry *rte)
 	int			idx = 0;
 	int			n = 0;
 
-	if (m->joins != NIL || sq->targetList == NIL || list_length(sq->targetList) != m->natts ||
+	/*
+	 * The join-domain companions follow the heap's columns in the subquery. The rewrite of a join
+	 * compares them by their position in it (qs_join_apply), and the statements that use the rewrite
+	 * keep the subquery whole. Otherwise they are not referenced, and the subquery is trimmed to the
+	 * heap's columns like any other.
+	 */
+	if (m->joins != NIL && companions)
+		return qs_whole_subquery(sq);
+	if (sq->targetList == NIL || list_length(sq->targetList) != m->natts + list_length(m->joins) ||
 		sq->distinctClause != NIL || sq->groupClause != NIL || sq->havingQual != NULL ||
 		sq->sortClause != NIL || sq->limitCount != NULL || sq->limitOffset != NULL ||
 		sq->setOperations != NULL || sq->hasAggs || sq->hasWindowFuncs || sq->hasTargetSRFs ||
@@ -5570,8 +5595,9 @@ qs_mirror_subquery(QsMirror *m, Query *q, int rti, RangeTblEntry *rte)
 		return qs_whole_subquery(sq);
 
 	/*
-	 * A join of the statement names its inputs' columns by number (joinleftcols, joinrightcols,
-	 * joinaliasvars): a statement with a join keeps the whole subquery, so none of them is renumbered.
+	 * A join of the statement names its inputs' columns by number (joinleftcols, joinrightcols), and
+	 * its joinaliasvars carry one Var for every column of each input, used or not: a join keeps the
+	 * whole subquery, so none of them is renumbered and no column is judged unread by the walk.
 	 */
 	foreach(lc, q->rtable)
 	{
@@ -5605,7 +5631,8 @@ qs_mirror_subquery(QsMirror *m, Query *q, int rti, RangeTblEntry *rte)
 		TargetEntry *tle = lfirst_node(TargetEntry, lc);
 
 		idx++;
-		if (map[idx] > 0)
+		/* the companions (after the heap's columns) are not in the map: they are not copied */
+		if (idx <= m->natts && map[idx] > 0)
 		{
 			TargetEntry *ne = copyObject(tle);
 
@@ -5653,19 +5680,16 @@ qs_subst_query(Query *q, QsSubst *s)
 				return;
 			}
 			rte->rtekind = RTE_SUBQUERY;
-			rte->subquery = qs_mirror_subquery(m, q, rti, rte);
+			rte->subquery = qs_mirror_subquery(m, q, rti, rte, s->companions);
 			/*
 			 * The companions follow the heap's columns in the subquery, so they
 			 * are named after them here: whatever reads the alias list by
 			 * position (EXPLAIN's deparse) then finds every column the join
 			 * rewrite refers to. Anything else and the statement stays on the heap.
+			 * Without the rewrite the subquery has the heap's columns only
+			 * (qs_mirror_subquery).
 			 */
-			if (m->joins != NIL && !s->companions)
-			{
-				/* nothing in this statement joins on them: the subquery is the heap's columns, as before */
-				rte->subquery->targetList = list_truncate(rte->subquery->targetList, m->natts);
-			}
-			else if (m->joins != NIL)
+			if (m->joins != NIL && s->companions)
 			{
 				ListCell   *lj;
 
