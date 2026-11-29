@@ -250,3 +250,55 @@ SELECT id, si + si, si * si FROM t_num ORDER BY id;
 SELECT id, i * i FROM t_num WHERE id < 9000 ORDER BY id;
 -- @id own-250
 SELECT id, bi * bi FROM t_num WHERE id < 100 ORDER BY id;
+
+-- char(n) and varchar(n) (ex.t_str: ch char(8) with trailing and leading blanks, NULL and '' rows,
+-- multi-byte values; vc varchar(40), kept as written; t text). Routed where the trimmed comparison is
+-- PostgreSQL's bpchar comparison (sql/charcast.sql); the rest must stay on the heap and agree with it.
+-- @id char-001
+SELECT id, ch FROM t_str WHERE ch = 'banana' ORDER BY id;
+-- @id char-002
+SELECT count(*) FROM t_str WHERE ch <> 'banana';
+-- @id char-003
+SELECT id, ch FROM t_str WHERE ch IN ('banana', 'Zebra', 'uber', 'x') ORDER BY id;
+-- @id char-004
+SELECT id, ch FROM t_str WHERE ch = '' ORDER BY id;
+-- @id char-005
+SELECT id, ch FROM t_str WHERE ch IS NULL ORDER BY id;
+-- @id char-006
+SELECT id, ch FROM t_str WHERE id < 40 ORDER BY id;
+-- @id char-007
+SELECT id FROM t_str WHERE ch = t ORDER BY id;
+-- @id char-008
+SELECT id FROM t_str WHERE ch = vc ORDER BY id;
+-- @id char-009
+SELECT id, substring(ch FROM 2 FOR 3), substring(vc FROM 2) FROM t_str WHERE id < 60 ORDER BY id;
+-- @id char-010
+SELECT g, count(*) FROM t_str WHERE ch = 'naive' GROUP BY g ORDER BY g;
+-- @id char-011
+SELECT id, vc FROM t_str WHERE vc LIKE 'User 1%' ORDER BY id;
+-- @id char-012
+SELECT count(*) FROM t_str WHERE vc NOT LIKE '%9';
+-- @id char-013
+SELECT ch, count(*) FROM t_str GROUP BY ch HAVING count(*) > 2;
+-- @id char-014
+SELECT max(ch) FROM t_str;
+-- @id char-015
+SELECT id, length(ch), octet_length(ch) FROM t_str WHERE id < 30 ORDER BY id;
+-- @id char-016
+SELECT id, ch || '!' FROM t_str WHERE id < 30 ORDER BY id;
+-- @id char-017
+SELECT id, ch FROM t_str WHERE id = (SELECT min(id) FROM t_str WHERE ch = 'Zebra') ORDER BY id;
+-- @id char-018
+SELECT a.id, b.id FROM t_str a JOIN t_str b ON a.ch = b.ch AND a.id < b.id WHERE a.id < 300 ORDER BY 1, 2;
+-- @id char-019
+SELECT id, CASE WHEN id % 2 = 0 THEN ch END FROM t_str WHERE id < 40 ORDER BY id;
+-- @id char-020
+SELECT id, ch FROM t_str WHERE ch = 'Zebra   ' ORDER BY id;
+-- @id char-021
+SELECT id, substring(ch FROM 1 FOR 2) FROM t_str WHERE ch = 'Éclair' ORDER BY id;
+-- @id char-022
+SELECT id, vc FROM t_str WHERE vc = 'User 4  ' ORDER BY id;
+-- @id char-023
+SELECT count(*) FROM t_str WHERE ch = 'naïve' OR ch = 'naive';
+-- @id char-024
+SELECT id, ch FROM t_str WHERE ch LIKE 'a%' ORDER BY id;

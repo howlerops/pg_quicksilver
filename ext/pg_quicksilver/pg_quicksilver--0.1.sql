@@ -333,6 +333,33 @@ INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verifie
 SELECT 'operator', format('%s(text,text)', op), 'c', '{cmp}', 'docs/40 equality harness, pg_duckdb 1.2.0'
 FROM unnest(ARRAY['<','<=','>','>=']) op;
 
+-- character(n) (bpchar). The engine holds the trimmed value (qs_build_mirror_body): PostgreSQL's
+-- bpchar comparison ignores trailing blanks, so comparing the trimmed values is the same comparison.
+-- Equality under a deterministic collation, ordering only under C, as for text. The output is re-padded
+-- by the router (qs_analyse); constants and parameters with trailing blanks are refused in the walker.
+-- Not here, on purpose: LIKE, regular expressions and octet_length, which PostgreSQL applies to the
+-- padded value ('ab' LIKE on a char(5) holding 'ab   ' is false), and min/max, whose result is padded.
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by)
+SELECT 'operator', format('%s(character,character)', op), CASE WHEN op IN ('=', '<>') THEN 'deterministic' ELSE 'c' END,
+       '{cmp}', 'sql/charcast.sql: routed and identical on the heap'
+FROM unnest(ARRAY['=','<>','<','<=','>','>=']) op;
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('type', 'character', 'none', '{}', 'sql/charcast.sql: routed and identical on the heap'),
+  -- bpchar -> text: the function PostgreSQL applies (it strips the trailing blanks)
+  ('function', 'text(character)', 'any', '{}', 'sql/charcast.sql: routed and identical on the heap'),
+  -- varchar(n): the engine's text; the cast to text is binary (RelabelType)
+  ('type', 'character varying', 'none', '{}', 'sql/charcast.sql: routed and identical on the heap'),
+  ('cast', 'character varying->text', 'none', '{}', 'sql/charcast.sql: routed and identical on the heap');
+
+-- substring(text, start[, length]) with constant positions (start at least 1, length at least 0)
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('function', '"substring"(text,integer)', 'any', '{constpos}', 'sql/charcast.sql: routed and identical on the heap'),
+  ('function', '"substring"(text,integer,integer)', 'any', '{constpos}', 'sql/charcast.sql: routed and identical on the heap');
+
+-- NOT LIKE: the negation of the LIKE row above, under the same collation rule
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('operator', '!~~(text,text)', 'deterministic', '{}', 'sql/charcast.sql: routed and identical on the heap');
+
 -- min/max on the ordered types
 INSERT INTO quicksilver.allowlist (kind, ident, verified_by)
 SELECT 'aggregate', format('%s(%s)', f, t), 'docs/40 equality harness, pg_duckdb 1.2.0'

@@ -397,6 +397,7 @@ typedef struct QsAllowEntry
 	bool		cmp_only;		/* function: only as the direct operand of a comparison */
 	bool		errors;			/* PostgreSQL can raise an error from it that the mirror may never evaluate */
 	bool		zone;			/* function: its result depends on the session TimeZone; see qs_check_zone */
+	bool		constpos;		/* function: exact only with constant positions (substring) */
 } QsAllowEntry;
 
 typedef struct QsNameEntry
@@ -1044,6 +1045,7 @@ qs_load_allowlist(Snapshot snap)
 		e->cmp_only = qs_array_has(slot, 5, "cmp_only");
 		e->errors = qs_array_has(slot, 5, "errors");
 		e->zone = qs_array_has(slot, 5, "zone");
+		e->constpos = qs_array_has(slot, 5, "constpos");
 	}
 done:
 	ExecDropSingleTupleTableSlot(slot);
@@ -1068,6 +1070,21 @@ static bool
 qs_storage_cast_ok(Oid htype, int32 hmod, Oid mtype, int32 mmod, bool *need_cast)
 {
 	*need_cast = true;
+	/*
+	 * char(n) is stored padded to n, as its output prints it. Whichever text type the mirror declares
+	 * (the sidecar's view casts the DuckLake text to character(n)), the routed subquery trims the
+	 * value (qs_build_mirror_body), so the engine's comparisons are PostgreSQL's bpchar comparisons.
+	 * The untrimmed column is never exposed. A char column with no length is not exposed either: its
+	 * values are not padded, so the trimmed form would not be its output.
+	 */
+	if (htype == BPCHAROID)
+	{
+		if (hmod < 0)
+			return false;
+		if (mtype == BPCHAROID)
+			return mmod == hmod;
+		return mtype == TEXTOID;
+	}
 	if (htype == mtype)
 	{
 		if (hmod == mmod)
@@ -1082,6 +1099,8 @@ qs_storage_cast_ok(Oid htype, int32 hmod, Oid mtype, int32 mmod, bool *need_cast
 	if (htype == INT2OID && mtype == INT4OID)
 		return true;
 	if (htype == UUIDOID && mtype == TEXTOID)
+		return true;
+	if (htype == VARCHAROID && mtype == TEXTOID)
 		return true;
 	return false;
 }
@@ -1424,7 +1443,19 @@ qs_build_mirror_body(QsMirror *m)
 			continue;
 		}
 		m->col_ok[i] = true;
-		if (need_cast)
+		if (need_cast && att->atttypid == BPCHAROID)
+			/*
+			 * The engine sees the trimmed value: its CHAR(n) is a VARCHAR that keeps the value it
+			 * is given, unpadded, so comparisons and the text functions take PostgreSQL's bpchar
+			 * rules (trailing blanks are not significant). Output is re-padded where it is returned
+			 * (qs_analyse), and LIKE, regular expressions and octet_length, which see the padding,
+			 * are not allowlisted.
+			 */
+			appendStringInfo(&sql, "CAST(pg_catalog.rtrim(CAST(m.%s AS pg_catalog.text), ' ') AS %s) AS %s",
+							 quote_identifier(NameStr(att->attname)),
+							 format_type_with_typemod(att->atttypid, att->atttypmod),
+							 quote_identifier(NameStr(att->attname)));
+		else if (need_cast)
 			appendStringInfo(&sql, "CAST(m.%s AS %s) AS %s", quote_identifier(NameStr(att->attname)),
 							 format_type_with_typemod(att->atttypid, att->atttypmod),
 							 quote_identifier(NameStr(att->attname)));
@@ -3118,6 +3149,37 @@ qs_check_func(QsWalk *w, QsAllowKind kind, Oid funcid, Oid collid)
 }
 
 /*
+ * substring(text, start[, length]) with the positions as constants: the start at least 1, the length
+ * at least 0. Outside that, PostgreSQL counts back from the start (a start of 0 or less takes a
+ * part of the string before its first character) and DuckDB does not, so a position that is not a
+ * constant in that range stays on the heap.
+ */
+static void
+qs_check_positions(QsWalk *w, FuncExpr *f, const char *name)
+{
+	ListCell   *la;
+	int			i = 0;
+
+	foreach(la, f->args)
+	{
+		Node	   *arg = (Node *) lfirst(la);
+		int32		least;
+
+		i++;
+		if (i == 1)
+			continue;
+		least = i == 2 ? 1 : 0;
+		if (!IsA(arg, Const) || ((Const *) arg)->constisnull || ((Const *) arg)->consttype != INT4OID ||
+			DatumGetInt32(((Const *) arg)->constvalue) < least)
+		{
+			qs_add(w, "function", name,
+				   "a position that is not a constant (the start at least 1, the length at least 0): PostgreSQL counts differently outside that");
+			return;
+		}
+	}
+}
+
+/*
  * date_trunc(text, timestamptz) reads the session TimeZone, so it is admitted
  * only for a unit proven for every zone in the table, and only while the
  * session's zone is one of them. The unit must be a string constant
@@ -3258,6 +3320,23 @@ qs_check_sortgroup(QsWalk *w, List *clauses, List *tlist, bool ordering, bool eq
 }
 
 /*
+ * A character constant is compared trimmed, as the engine's column values are (qs_build_mirror_body).
+ * One with trailing blanks would keep them in the engine, where they are significant: refused.
+ */
+static void
+qs_check_char_const(QsWalk *w, Const *c)
+{
+	char	   *txt;
+
+	if (c->consttype != BPCHAROID || c->constisnull)
+		return;
+	txt = TextDatumGetCString(c->constvalue);
+	if (txt[0] != '\0' && txt[strlen(txt) - 1] == ' ')
+		qs_add(w, "constant", "character constant with trailing blanks",
+			   "the engine would keep the blanks: write the constant without them");
+}
+
+/*
  * PostgreSQL's numeric carries its scale in each value; the mirror's decimal
  * carries it in the column. A literal PostgreSQL prints without a decimal
  * point, or has to quote, reaches DuckDB as DECIMAL(18,3) and drags every
@@ -3270,6 +3349,7 @@ qs_check_const(QsWalk *w, Const *c)
 	char	   *txt;
 	bool		ok;
 
+	qs_check_char_const(w, c);
 	if (e == NULL || !e->need_typmod)
 		return;
 	if (c->constisnull)
@@ -3414,6 +3494,9 @@ qs_expr_walker(Node *node, void *context)
 				Param	   *p = (Param *) node;
 
 				qs_check_type(w, p->paramtype, "parameter");
+				/* a bound character value may carry trailing blanks the engine would keep */
+				if (p->paramtype == BPCHAROID)
+					qs_add(w, "parameter", "character parameter", "its value may have trailing blanks");
 				if (p->paramkind == PARAM_EXTERN)
 				{
 					w->has_extern_param = true;
@@ -3445,7 +3528,10 @@ qs_expr_walker(Node *node, void *context)
 						Node	   *arg = (Node *) lfirst(la);
 
 						if (IsA(arg, Const))
+						{
 							qs_check_type(w, ((Const *) arg)->consttype, "constant");
+							qs_check_char_const(w, (Const *) arg);
+						}
 						else if (IsA(arg, FuncExpr) && ((FuncExpr *) arg)->funcformat == COERCE_IMPLICIT_CAST &&
 								 (e = qs_allow_lookup(QA_FUNC, ((FuncExpr *) arg)->funcid, InvalidOid)) != NULL &&
 								 e->cmp_only)
@@ -3494,6 +3580,8 @@ qs_expr_walker(Node *node, void *context)
 				if (e && e->cmp_only)
 					qs_add(w, "function", format_procedure_extended(f->funcid, FORMAT_PROC_FORCE_QUALIFY),
 						   "exact only as the operand of a comparison");
+				if (e && e->constpos)
+					qs_check_positions(w, f, format_procedure_extended(f->funcid, FORMAT_PROC_FORCE_QUALIFY));
 				if (f->funcretset)
 					qs_add(w, "feature", "srf", NULL);
 				if (f->funcvariadic)
@@ -3505,6 +3593,9 @@ qs_expr_walker(Node *node, void *context)
 				Aggref	   *a = (Aggref *) node;
 
 				qs_check_func(w, QA_AGG, a->aggfnoid, a->inputcollid);
+				/* array_agg(char(n)) holds padded elements: the engine's would be trimmed */
+				if (get_element_type(a->aggtype) == BPCHAROID)
+					qs_add(w, "aggregate", "array of character", "the elements would lose their padding");
 				if (a->aggkind != AGGKIND_NORMAL)
 					qs_add(w, "feature", "ordered_set_agg", NULL);
 				if (a->aggvariadic)
@@ -3594,6 +3685,8 @@ qs_expr_walker(Node *node, void *context)
 				}
 				forboth(lg, s->colTypes, lcoll, s->colTypmods)
 				{
+					if (lfirst_oid(lg) == BPCHAROID)
+						qs_add(w, "set operation column", "character", "the output of a set operation would lose the padding of char(n)");
 					qs_check_type(w, lfirst_oid(lg), "set operation column");
 					qs_check_merge(w, lfirst_oid(lg), lfirst_int(lcoll), "set operation");
 				}
@@ -3800,7 +3893,20 @@ qs_analyse(Query *q, QsWalk *w)
 			TargetEntry *tle = lfirst_node(TargetEntry, lc);
 
 			if (!tle->resjunk)
-				qs_check_type(w, exprType((Node *) tle->expr), "output column");
+			{
+				Oid			typid = exprType((Node *) tle->expr);
+
+				qs_check_type(w, typid, "output column");
+				/*
+				 * A character value is returned padded to its length, which only a column of a
+				 * declared char(n) carries: its trimmed engine value is padded back to that length on
+				 * the way out. Any other character output (a CASE, a constant, an expression with no
+				 * length) would come back trimmed where PostgreSQL pads it.
+				 */
+				if (typid == BPCHAROID &&
+					!(IsA(tle->expr, Var) && exprTypmod((Node *) tle->expr) >= 0))
+					qs_add(w, "output column", "character", "returned padded: only a char(n) column of the query is");
+			}
 		}
 	}
 	PG_CATCH();
@@ -5095,6 +5201,7 @@ typedef enum
 {
 	QCONV_COPY,
 	QCONV_NUMERIC_INT8,
+	QCONV_PAD_CHAR,				/* char(n): the engine's trimmed text, padded back to n on the way out */
 	QCONV_MIRROR_TYPE,			/* allow_unsafe: the mirror's own type; no heap fallback */
 } QsConv;
 
@@ -5249,6 +5356,12 @@ qs_combine(PlannedStmt *heap, PlannedStmt *mirror, uint64 queryid, const char *r
 		}
 		else if (ht == INT8OID && mt == NUMERICOID)
 			conv = QCONV_NUMERIC_INT8;
+		else if (ht == BPCHAROID && mt == TEXTOID && hm >= 0)
+			/* the engine's trimmed value; the heap's column is padded to hm - VARHDRSZ */
+			conv = QCONV_PAD_CHAR;
+		else if (ht == VARCHAROID && mt == TEXTOID)
+			/* the same bytes: a varchar is text without a length check the heap already made */
+			conv = QCONV_COPY;
 		else if (lenient)
 		{
 			conv = QCONV_MIRROR_TYPE;
@@ -5513,6 +5626,11 @@ qs_convert(QsScanState *st, TupleTableSlot *child, TupleTableSlot *slot, bool fr
 		slot->tts_values[i] = child->tts_values[src];
 		if (from_mirror && st->conv[i] == QCONV_NUMERIC_INT8 && !slot->tts_isnull[i])
 			slot->tts_values[i] = DirectFunctionCall1(numeric_int8, slot->tts_values[i]);
+		if (from_mirror && st->conv[i] == QCONV_PAD_CHAR && !slot->tts_isnull[i])
+			slot->tts_values[i] = DirectFunctionCall3(bpcharin,
+													  CStringGetDatum(TextDatumGetCString(slot->tts_values[i])),
+													  ObjectIdGetDatum(InvalidOid),
+													  Int32GetDatum(TupleDescAttr(slot->tts_tupleDescriptor, i)->atttypmod));
 	}
 	ExecStoreVirtualTuple(slot);
 }
