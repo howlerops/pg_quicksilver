@@ -749,15 +749,27 @@ func (cr *clusterRewrite) scan(deadOf func(string) func(int) bool, medCls int) e
 	missing := t.State.MissingVals[cr.col]
 	for fi, rel := range cr.rels {
 		dead := deadOf(rel)
-		err := eachGroup(filepath.Join(t.Dir, rel), []string{t.Key, cr.col}, nil, func(v *groupView) error {
+		// The key columns, then the clustered column: nk key members, and the
+		// value is column nk.
+		nk := len(t.KeyCols)
+		err := eachGroup(filepath.Join(t.Dir, rel), append(slices.Clone(t.KeyCols), cr.col), nil, func(v *groupView) error {
 			for i := 0; i < v.n; i++ {
 				pos := v.start + i
 				if dead(pos) {
 					continue
 				}
-				kv, _ := v.value(0, i)
-				k := keyFor(cr.numeric, kv)
-				cv, ok := v.value(1, i)
+				var k rowKey
+				if nk == 1 {
+					kv, _ := v.value(0, i)
+					k = keyFor(cr.numeric, kv)
+				} else {
+					parts := make([]any, nk)
+					for j := range parts {
+						parts[j], _ = v.value(j, i)
+					}
+					k = t.keyOfParts(parts)
+				}
+				cv, ok := v.value(nk, i)
 				if !ok {
 					cv = missing
 				}
@@ -1144,7 +1156,7 @@ func (cr *clusterRewrite) emitDelta() error {
 	}
 	cr.batch[at] = nil
 	cr.next++
-	k := keyFor(cr.numeric, r[cr.t.Key])
+	k := cr.t.rowKey(r)
 	if p, ok := cr.overlay[k]; ok {
 		applyPatch(r, p)
 	}
@@ -1285,7 +1297,7 @@ func (t *Table) rewriteClustered(col string, baseRels, deltaRels []string,
 					limit = caps[g]
 				}
 				for _, r := range rows {
-					k := keyFor(numeric, r[t.Key])
+					k := t.rowKey(r)
 					if cr.inDelta(k) {
 						continue // a newer copy is in the run
 					}
@@ -1494,7 +1506,7 @@ func (t *Table) clusterRank(name string) int {
 	switch {
 	case declaredTemporal(t.Columns[name]) != notTemporal:
 		return 2
-	case name == t.Key:
+	case t.isKeyCol(name):
 		return 1
 	}
 	return 0
@@ -1722,7 +1734,7 @@ func (cr *clusterRewrite) rewriteSorted(baseRels []string, deadOf func(string) f
 		err := t.forEachRows(filepath.Join(t.Dir, rel), deadOf(rel), nil, rowChunk,
 			func(rows []map[string]any, _ int) error {
 				for _, r := range rows {
-					k := keyFor(cr.numeric, r[t.Key])
+					k := t.rowKey(r)
 					if cr.inDelta(k) {
 						continue // a newer copy is in a delta
 					}
@@ -1740,7 +1752,7 @@ func (cr *clusterRewrite) rewriteSorted(baseRels []string, deadOf func(string) f
 		}
 	}
 	err := cr.eachDeltaRow(func(_ int32, r map[string]any) error {
-		if p, ok := cr.overlay[keyFor(cr.numeric, r[t.Key])]; ok {
+		if p, ok := cr.overlay[t.rowKey(r)]; ok {
 			applyPatch(r, p)
 		}
 		return add(r)
@@ -1837,7 +1849,7 @@ func (cr *clusterRewrite) rewriteSorted(baseRels []string, deadOf func(string) f
 		c := h[0]
 		r := c.rows[c.i]
 		c.rows[c.i] = nil
-		if err := cr.emit(keyFor(cr.numeric, r[t.Key]), r); err != nil {
+		if err := cr.emit(t.rowKey(r), r); err != nil {
 			return err
 		}
 		ok, err := advance(c)

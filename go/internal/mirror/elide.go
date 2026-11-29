@@ -110,7 +110,7 @@ func largeHash(row map[string]any, order []string) (uint64, bool) {
 // hashes stay valid. Everything downstream — canPatch, carry-forward, the
 // writer — sees only a change that arrived carrying fewer columns, which is a
 // case they all already handle.
-func (t *Table) elideUnchanged(upserts map[rowKey]map[string]any) (map[rowKey]bool, error) {
+func (t *Table) elideUnchanged(upserts map[rowKey]map[string]any, moved map[rowKey]rowKey) (map[rowKey]bool, error) {
 	if !ElideUnchanged || !t.sawLarge || len(upserts) == 0 {
 		return nil, nil
 	}
@@ -119,6 +119,9 @@ func (t *Table) elideUnchanged(upserts map[rowKey]map[string]any) (map[rowKey]bo
 	}
 	var elided map[rowKey]bool
 	for k, row := range upserts {
+		if _, mv := moved[k]; mv {
+			continue // the index has no entry for the new key's row (moveKey)
+		}
 		l, ok := t.index.get(k)
 		if !ok || l.Hash == 0 {
 			continue // nothing to compare against
@@ -131,7 +134,7 @@ func (t *Table) elideUnchanged(upserts map[rowKey]map[string]any) (map[rowKey]bo
 		// has. Drop them; what remains is a short row, and partial.go writes
 		// short rows without expanding them.
 		for _, c := range t.Order {
-			if c == t.Key {
+			if t.isKeyCol(c) {
 				continue
 			}
 			v, present := row[c]

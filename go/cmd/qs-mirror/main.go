@@ -555,11 +555,11 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 		if err != nil {
 			return fmt.Errorf("read columns for %s: %w", qualified, err)
 		}
-		key, err := primaryKeyColumn(ctx, conn, schema, name)
+		keys, err := ddl.PrimaryKeyColumns(ctx, conn, schema, name)
 		if err != nil {
 			return fmt.Errorf("%s: %w", qualified, err)
 		}
-		t, err := mirror.New(o.mirrorPath, schema, name, key, cols, order)
+		t, err := mirror.NewKeyed(o.mirrorPath, schema, name, keys, cols, order)
 		if err != nil {
 			return err
 		}
@@ -1533,41 +1533,4 @@ func ensurePublication(ctx context.Context, conn *pgx.Conn, name string, tables 
 	_, err := conn.Exec(ctx, fmt.Sprintf("ALTER PUBLICATION %s SET TABLE %s",
 		pgx.Identifier{name}.Sanitize(), strings.Join(quoted, ", ")))
 	return err
-}
-
-// primaryKeyColumn finds the single-column primary key the mirror needs as its
-// upsert key. A composite or absent primary key is refused rather than guessed:
-// the mirror is a key-addressed store, and choosing the wrong key produces a
-// mirror that merges unrelated rows.
-func primaryKeyColumn(ctx context.Context, conn *pgx.Conn, schema, table string) (string, error) {
-	rows, err := conn.Query(ctx, `
-		SELECT a.attname
-		  FROM pg_index i
-		  JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-		 WHERE i.indrelid = format('%I.%I', $1::text, $2::text)::regclass
-		   AND i.indisprimary`, schema, table)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	var cols []string
-	for rows.Next() {
-		var c string
-		if err := rows.Scan(&c); err != nil {
-			return "", err
-		}
-		cols = append(cols, c)
-	}
-	if err := rows.Err(); err != nil {
-		return "", err
-	}
-	switch len(cols) {
-	case 1:
-		return cols[0], nil
-	case 0:
-		return "", fmt.Errorf("no primary key; Quicksilver mirrors key-addressed tables only")
-	default:
-		return "", fmt.Errorf("composite primary key (%s) is not supported yet",
-			strings.Join(cols, ", "))
-	}
 }

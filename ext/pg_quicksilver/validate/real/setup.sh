@@ -107,6 +107,8 @@ chown -R postgres:postgres "$BASE"
 if [ "${JOIN_DOMAINS:-off}" = on ]; then
   su postgres -c "PGOPTIONS='-c search_path=ex' $PG/psql -X -h /tmp -p $PPORT -U postgres -d $DB -q -v ON_ERROR_STOP=1 -f $HERE/join_tables.sql" || die "ex join tables"
 fi
+# composite-key tables (composite.py, composite.sql): mirrored like the rest
+psqf -f "$HERE/composite_tables.sql" || die "composite tables"
 "$HERE/sidecar.sh" start || die "sidecar never ready"
 # The tricky rows arrive over the replication stream, as in bench/exactness.
 [ "$DATASET" = bench ] || su postgres -c "PGOPTIONS='-c search_path=ex' $PG/psql -X -h /tmp -p $PPORT -U postgres -d $DB -q -v ON_ERROR_STOP=1 -f $BASE/sql/data_special.sql" || die "ex special"

@@ -43,6 +43,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -266,9 +267,9 @@ func (t *Table) firstMisfit(col string, scale int32) (key, value string, rows in
 		if derr != nil {
 			return "", "", rows, derr
 		}
-		cols := []string{t.Key, col}
-		if col == t.Key {
-			cols = cols[:1]
+		cols := append(slices.Clone(t.KeyCols), col)
+		if t.isKeyCol(col) {
+			cols = slices.Clone(t.KeyCols)
 		}
 		err := t.forEachRowGroup(filepath.Join(t.Dir, rel), dead, cols,
 			func(rs []map[string]any, _ int) error {
@@ -280,7 +281,7 @@ func (t *Table) firstMisfit(col string, scale int32) (key, value string, rows in
 					rows++
 					text := textOf(plainValue(v))
 					if _, ok := parseDecimalExact(text, maxDecimalPrecision, scale); !ok {
-						key, value = textOf(plainValue(r[t.Key])), text
+						key, value = t.keyText(r), text
 						return stop
 					}
 				}

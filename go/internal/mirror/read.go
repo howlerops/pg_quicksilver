@@ -285,7 +285,7 @@ func (t *Table) forEachLive(withCompanions bool, fn func(map[string]any) error) 
 			func(rows []map[string]any, _ int) error {
 				for _, r := range rows {
 					if overlay != nil {
-						if p, ok := overlay[t.keyOf(r[t.Key])]; ok {
+						if p, ok := overlay[t.rowKey(r)]; ok {
 							applyPatch(r, p)
 						}
 					}

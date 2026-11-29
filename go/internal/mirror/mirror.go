@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -123,11 +124,15 @@ type State struct {
 
 type Table struct {
 	Qualified string
-	Key       string
-	Columns   map[string]string // name -> postgres type
-	Order     []string          // stable column order
-	Dir       string
-	State     State
+	// Key is the first primary-key column. For a single-column key it is the
+	// key; KeyCols is the whole key, in primary-key order, and is what every
+	// key lookup uses. Read the key of a row with rowKey, never Key[...].
+	Key     string
+	KeyCols []string
+	Columns map[string]string // name -> postgres type
+	Order   []string          // stable column order
+	Dir     string
+	State   State
 
 	// index maps key -> current row location, across base AND delta files. It
 	// is the difference between an apply that touches only the files it has to
@@ -315,15 +320,44 @@ func (t *Table) Close() {
 }
 
 func New(root, schema, table, key string, cols map[string]string, order []string) (*Table, error) {
+	return NewKeyed(root, schema, table, []string{key}, cols, order)
+}
+
+// NewKeyed is New for a table whose primary key has one or more columns, given
+// in primary-key order. A composite key is keyed by the canonical text of each
+// member, length-prefixed (see compositeKey): no two key tuples share a key.
+func NewKeyed(root, schema, table string, keys []string, cols map[string]string, order []string) (*Table, error) {
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("%s.%s: no primary key", schema, table)
+	}
+	for _, c := range keys {
+		if _, ok := cols[c]; !ok {
+			return nil, fmt.Errorf("%s.%s: primary key column %s is not a column of the table", schema, table, c)
+		}
+	}
+	if len(keys) > 1 {
+		// A boolean's Go value prints as true and false; the stream sends t and f.
+		// A single boolean key has the same problem and is left as it was; a
+		// composite one is refused by name, since it would never match.
+		for _, c := range keys {
+			if pt := strings.ToLower(strings.TrimSpace(cols[c])); pt == "boolean" || pt == "bool" {
+				return nil, fmt.Errorf("%s.%s: composite primary key member %s is boolean, which the mirror cannot key (not supported)",
+					schema, table, c)
+			}
+		}
+	}
 	t := &Table{
 		Qualified: schema + "." + table,
-		Key:       key,
+		Key:       keys[0],
+		KeyCols:   slices.Clone(keys),
 		Columns:   cols,
 		Order:     order,
 		Dir:       filepath.Join(root, schema+"."+table),
 	}
-	t.numericKey = keyModeOf(cols[key]) == keyInt
-	t.decimalKey = keyModeOf(cols[key]) == keyDecimal
+	if len(keys) == 1 {
+		t.numericKey = keyModeOf(cols[keys[0]]) == keyInt
+		t.decimalKey = keyModeOf(cols[keys[0]]) == keyDecimal
+	}
 	for _, sub := range []string{"base", "delta", "dv", "index"} {
 		if err := os.MkdirAll(filepath.Join(t.Dir, sub), 0o755); err != nil {
 			return nil, err
@@ -437,10 +471,10 @@ func (t *Table) ensureIndex() error {
 		// asking for the key alone reads a fraction of the file. Passing nil
 		// here meant "every column", which on the jsonb shape is a 6 KB
 		// document per row decoded to learn its id.
-		if err := t.forEachRowGroup(filepath.Join(t.Dir, rel), nil, []string{t.Key},
+		if err := t.forEachRowGroup(filepath.Join(t.Dir, rel), nil, t.KeyCols,
 			func(rows []map[string]any, first int) error {
 				for i, r := range rows {
-					t.index.set(t.keyOf(r[t.Key]), loc{File: id, Pos: int32(first + i)})
+					t.index.set(t.rowKey(r), loc{File: id, Pos: int32(first + i)})
 				}
 				return nil
 			}); err != nil {
@@ -476,7 +510,7 @@ func (t *Table) ensureIndex() error {
 					if dead[first+i] {
 						continue
 					}
-					target.set(t.keyOf(r[t.Key]), loc{File: id, Pos: int32(first + i)})
+					target.set(t.rowKey(r), loc{File: id, Pos: int32(first + i)})
 				}
 				n = first + len(rows)
 				return nil
@@ -868,7 +902,12 @@ type applyRun struct {
 	// an update — carries its columns forward from that file.
 	queued  map[rowKey]bool
 	deletes map[rowKey]bool
-	n       int // changes accumulated since the last flush
+	// moved maps the NEW key of an update that changed the primary key to the
+	// OLD key it came from (new -> old). Its row is a whole-row write whose
+	// unchanged columns live under the old key, so carry-forward reads them
+	// from there, and nothing may patch or elide against the new key's entry.
+	moved map[rowKey]rowKey
+	n     int // changes accumulated since the last flush
 	// any is whether a single change in the batch was for this table. When
 	// none was there is nothing to write, the manifest included.
 	any bool
@@ -882,6 +921,7 @@ type applyRun struct {
 func (a *applyRun) reset() {
 	a.upserts, a.order = map[rowKey]map[string]any{}, nil
 	a.queued, a.deletes = map[rowKey]bool{}, map[rowKey]bool{}
+	a.moved = nil
 	a.n = 0
 }
 
@@ -1025,7 +1065,14 @@ func (a *applyRun) add(c changestream.Change) error {
 	a.any = true
 	switch c.Op {
 	case changestream.OpInsert, changestream.OpUpdate:
-		k := t.keyOf(c.Row[t.Key])
+		k := t.rowKey(c.Row)
+		if c.Op == changestream.OpUpdate && c.Key != nil {
+			if old := t.rowKey(c.Key); old != k {
+				if err := a.moveKey(old, k, len(c.Row) < len(t.Order)); err != nil {
+					return err
+				}
+			}
+		}
 		if !a.queued[k] {
 			a.queued[k] = true
 			a.order = append(a.order, k)
@@ -1047,13 +1094,40 @@ func (a *applyRun) add(c changestream.Change) error {
 		}
 		delete(a.deletes, k)
 	case changestream.OpDelete:
-		k := t.keyOf(c.Key[t.Key])
+		k := t.rowKey(c.Key)
 		a.deletes[k] = true
 		delete(a.upserts, k)
 	case changestream.OpTruncate:
 		a.truncate()
 	}
 	a.n++
+	return nil
+}
+
+// moveKey is the old-key half of an UPDATE that changed the primary key. The
+// source sends the row as old key + new tuple (pgoutput's replica identity),
+// so the row under old is gone and the row under k is a new one. Without this
+// the old row stayed live beside the new one: a mirror with one row too many
+// and no error anywhere. See keychange_test.go.
+//
+// partial says the new tuple does not carry every column. Those are the
+// unchanged ones, and they are read from the row under old, which is why an
+// old key queued earlier in this chunk has to be landed first: it is not in
+// the index until a flush writes it.
+func (a *applyRun) moveKey(old, k rowKey, partial bool) error {
+	if partial && a.queued[old] && !a.deletes[old] {
+		if err := a.flush(); err != nil {
+			return err
+		}
+	}
+	a.deletes[old] = true
+	delete(a.upserts, old)
+	if partial {
+		if a.moved == nil {
+			a.moved = map[rowKey]rowKey{}
+		}
+		a.moved[k] = old
+	}
 	return nil
 }
 
@@ -1088,7 +1162,7 @@ func (a *applyRun) truncate() {
 // the positions it supersedes collected. It publishes nothing.
 func (a *applyRun) flush() error {
 	t := a.t
-	upserts, order, deletes := a.upserts, a.order, a.deletes
+	upserts, order, deletes, moved := a.upserts, a.order, a.deletes, a.moved
 	a.reset()
 	if len(upserts) == 0 && len(deletes) == 0 {
 		return nil
@@ -1099,7 +1173,7 @@ func (a *applyRun) flush() error {
 	// the same saving as a column-partial delta for the columns PostgreSQL does
 	// not hint about. It runs FIRST, because everything after it simply sees a
 	// change that arrived carrying fewer columns.
-	elided, err := t.elideUnchanged(upserts)
+	elided, err := t.elideUnchanged(upserts, moved)
 	if err != nil {
 		return err
 	}
@@ -1107,7 +1181,7 @@ func (a *applyRun) flush() error {
 	// Which of these changes can be stored as they arrived, as a patch on the
 	// row already in the base file, and which have to be expanded into whole
 	// rows. Decided before carry-forward, because carry-forward is the expansion.
-	asPatch, err := t.classifyPartial(upserts)
+	asPatch, err := t.classifyPartial(upserts, moved)
 	if err != nil {
 		return err
 	}
@@ -1121,7 +1195,7 @@ func (a *applyRun) flush() error {
 	// chunk of this transaction wrote, that is the earlier chunk's delta file:
 	// closed, on disk, and not yet in any manifest, which does not matter to a
 	// read by position.
-	if err := t.carryForward(upserts, asPatch); err != nil {
+	if err := t.carryForward(upserts, asPatch, moved); err != nil {
 		return err
 	}
 
@@ -1245,7 +1319,7 @@ func (t *Table) removeOrphanDeltas() {
 // be expanded at all: leaving their columns absent is exactly what keeps the
 // large value they never touched out of the file. Everything else is filled in,
 // because a whole-row write that left a column absent would write NULL over it.
-func (t *Table) carryForward(upserts map[rowKey]map[string]any, skip map[rowKey]bool) error {
+func (t *Table) carryForward(upserts map[rowKey]map[string]any, skip map[rowKey]bool, moved map[rowKey]rowKey) error {
 	// which keys are short, and which columns each one needs
 	needCols := map[rowKey][]string{}
 	for k, row := range upserts {
@@ -1273,11 +1347,20 @@ func (t *Table) carryForward(upserts map[rowKey]map[string]any, skip map[rowKey]
 	// index points at, and the row underneath still holds the stale one. So
 	// patches are read first, and only what they do not supply is read from
 	// the whole row.
+	// A moved key reads from the row it came from (see moveKey): its patch and
+	// its whole row are both under the old key. src is the key looked up for
+	// each key that needs columns; the results land under the new key.
+	src := func(k rowKey) rowKey {
+		if o, ok := moved[k]; ok {
+			return o
+		}
+		return k
+	}
 	fromPatch := map[rowKey][]string{}
 	fromRow := map[rowKey][]string{}
 	for k, missing := range needCols {
 		rest := missing
-		if p, ok := t.patch.get(k); ok {
+		if p, ok := t.patch.get(src(k)); ok {
 			pc := t.partialCols[p.File]
 			var want, left []string
 			for _, c := range missing {
@@ -1297,10 +1380,10 @@ func (t *Table) carryForward(upserts map[rowKey]map[string]any, skip map[rowKey]
 		}
 	}
 
-	if err := t.fetchInto(upserts, fromPatch, t.patch); err != nil {
+	if err := t.fetchInto(upserts, fromPatch, t.patch, src); err != nil {
 		return err
 	}
-	return t.fetchInto(upserts, fromRow, t.index)
+	return t.fetchInto(upserts, fromRow, t.index, src)
 }
 
 // fetchInto reads the named columns for the named keys out of wherever `where`
@@ -1310,7 +1393,7 @@ func (t *Table) carryForward(upserts map[rowKey]map[string]any, skip map[rowKey]
 // would mean decoding a whole row group for a column nobody asked about. Either
 // way it would reintroduce the per-batch table scan that docs/18 removed.
 func (t *Table) fetchInto(upserts map[rowKey]map[string]any,
-	need map[rowKey][]string, where *keyIndex,
+	need map[rowKey][]string, where *keyIndex, src func(rowKey) rowKey,
 ) error {
 	if len(need) == 0 {
 		return nil
@@ -1322,7 +1405,7 @@ func (t *Table) fetchInto(upserts map[rowKey]map[string]any,
 	}
 	byFile := map[fileID]*req{}
 	for k := range need {
-		l, ok := where.get(k)
+		l, ok := where.get(src(k))
 		if !ok {
 			// No prior row: this is a genuine insert whose columns really are
 			// absent, so NULL is the right answer.
@@ -1423,7 +1506,7 @@ func (t *Table) writeDelta(rows []map[string]any, cols []string) error {
 		target = t.patch
 	}
 	for i, r := range rows {
-		target.set(t.keyOf(r[t.Key]), loc{File: id, Pos: int32(i)})
+		target.set(t.rowKey(r), loc{File: id, Pos: int32(i)})
 	}
 	return nil
 }
@@ -1706,7 +1789,7 @@ func (t *Table) Compact() (int, error) {
 		if t.elideWorked {
 			h, _ = largeHash(r, t.Order)
 		}
-		if err := kb.add(t.keyOf(r[t.Key]), int32(i), h, false); err != nil {
+		if err := kb.add(t.rowKey(r), int32(i), h, false); err != nil {
 			kb.abort()
 			return 0, err
 		}
@@ -1859,9 +1942,9 @@ func (t *Table) mergeGroup(old []string, cols []string) (int, error) {
 	lastAt := map[rowKey]int{}
 	nRows := 0
 	for _, s := range sources {
-		err := t.forEachRowGroup(s.path, s.dead, []string{t.Key}, func(keys []map[string]any, _ int) error {
+		err := t.forEachRowGroup(s.path, s.dead, t.KeyCols, func(keys []map[string]any, _ int) error {
 			for _, r := range keys {
-				lastAt[t.keyOf(r[t.Key])] = nRows
+				lastAt[t.rowKey(r)] = nRows
 				nRows++
 			}
 			return nil
@@ -1927,7 +2010,7 @@ func (t *Table) mergeGroup(old []string, cols []string) (int, error) {
 		err = t.forEachRows(s.path, isDead, cols, rowChunk, func(rows []map[string]any, _ int) error {
 			keep = keep[:0]
 			for _, r := range rows {
-				k := t.keyOf(r[t.Key])
+				k := t.rowKey(r)
 				if lastAt[k] == ord {
 					keep = append(keep, r)
 					lastAt[k] = -1 - written

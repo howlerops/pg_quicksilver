@@ -127,10 +127,16 @@ const (
 	// DECIMAL printed them, is not this table's kind: it fails the kind check
 	// at load and is rebuilt from the key column, like any stale index.
 	kidxDecimal = 4
+	// kidxComposite is a composite primary key: kidxBytes, with its keys the
+	// encoding of compkey.go. A kind of its own so that a file of one kind is
+	// never read as the other, and a rowKey is never parsed as a uuid.
+	kidxComposite = 5
 )
 
 // kidxHeaped is whether a kind keeps its keys in the heap.
-func kidxHeaped(kind int) bool { return kind == kidxBytes || kind == kidxDecimal }
+func kidxHeaped(kind int) bool {
+	return kind == kidxBytes || kind == kidxDecimal || kind == kidxComposite
+}
 
 // kidxKeyWidth is the bytes of sort key in a record of each kind.
 func kidxKeyWidth(kind int) int {
@@ -162,6 +168,8 @@ var kidxHash = func(s string) kkey {
 // kidxKind is the kind of key this table's base index holds.
 func (t *Table) kidxKind() int {
 	switch {
+	case t.composite():
+		return kidxComposite
 	case t.numericKey:
 		return kidxInt
 	case t.decimalKey:
@@ -181,6 +189,12 @@ func kidxKeyOf(kind int, k rowKey) (kk kkey, text string, ok bool) {
 		return toKKey(k), "", k.isNum
 	case kidxUUID:
 		return toKKey(k), "", k.isUUID
+	case kidxComposite:
+		if k.isNum || k.isUUID {
+			return kkey{}, "", false
+		}
+		text = k.String()
+		return kidxHash(text), text, true
 	case kidxBytes, kidxDecimal:
 		if k.isNum {
 			return kkey{}, "", false
@@ -339,7 +353,7 @@ func decodeKidxHdr(b []byte) (kidxHdr, error) {
 		rows: le.Uint64(b[24:]), seq: le.Uint64(b[40:]),
 		size: le.Uint64(b[48:]), mtime: int64(le.Uint64(b[56:])),
 	}
-	if h.kind < kidxInt || h.kind > kidxDecimal || int(le.Uint32(b[12:])) != kidxKeyWidth(h.kind) {
+	if h.kind < kidxInt || h.kind > kidxComposite || int(le.Uint32(b[12:])) != kidxKeyWidth(h.kind) {
 		return kidxHdr{}, errors.New("kidx: key kind")
 	}
 	if !kidxHeaped(h.kind) && h.heapLen != 0 {
@@ -527,8 +541,8 @@ func (d *diskIndex) rowKeyAt(i int) rowKey {
 		return rowKey{num: int64(k.hi), lo: k.lo, isUUID: true}
 	}
 	b, _ := d.keyBytes(i)
-	if d.kind == kidxDecimal {
-		return rowKey{str: string(b)} // canonical when it was written
+	if d.kind == kidxDecimal || d.kind == kidxComposite {
+		return rowKey{str: string(b)} // canonical when it was written, never parsed
 	}
 	return keyStringFor(keyText, string(b))
 }
@@ -1245,11 +1259,11 @@ func (t *Table) baseIndex(base string) (*keyIndex, error) {
 	// ONE COLUMN, not all of them: the key and the row's position are the
 	// entire content of the index, and this is a column store.
 	b := t.newKidxBuilder(base, t.State.BaseRows, true)
-	if err := t.forEachRowGroup(parquetPath, nil, []string{t.Key},
+	if err := t.forEachRowGroup(parquetPath, nil, t.KeyCols,
 		func(rows []map[string]any, first int) error {
 			for i, r := range rows {
 				p := first + i
-				if err := b.add(t.keyOf(r[t.Key]), int32(p), 0, dead.has(p)); err != nil {
+				if err := b.add(t.rowKey(r), int32(p), 0, dead.has(p)); err != nil {
 					return err
 				}
 			}

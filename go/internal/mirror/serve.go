@@ -446,15 +446,20 @@ func (t *Table) viewSQL(named func(abs string) string) (string, error) {
 			if !containsStr(patchCols[sig], c) {
 				continue
 			}
+			// Every key column of a patch is non-null, so the first one says the
+			// patch is there.
 			expr = fmt.Sprintf("CASE WHEN qs_patch_%d.%s IS NOT NULL THEN qs_patch_%d.%s ELSE %s END",
-				i, sqlIdent(t.Key), i, sqlIdent(c), expr)
+				i, sqlIdent(t.KeyCols[0]), i, sqlIdent(c), expr)
 		}
 		sel = append(sel, expr+" AS "+sqlIdent(c))
 	}
 	fmt.Fprintf(&b, "\nSELECT %s\nFROM qs_whole", strings.Join(sel, ",\n       "))
 	for i := range sigs {
-		fmt.Fprintf(&b, "\nLEFT JOIN qs_patch_%d ON qs_whole.%s = qs_patch_%d.%s",
-			i, sqlIdent(t.Key), i, sqlIdent(t.Key))
+		on := make([]string, 0, len(t.KeyCols))
+		for _, kc := range t.KeyCols {
+			on = append(on, fmt.Sprintf("qs_whole.%s = qs_patch_%d.%s", sqlIdent(kc), i, sqlIdent(kc)))
+		}
+		fmt.Fprintf(&b, "\nLEFT JOIN qs_patch_%d ON %s", i, strings.Join(on, " AND "))
 	}
 	return b.String(), nil
 }

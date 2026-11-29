@@ -74,7 +74,7 @@ func checkInvariants(t *testing.T, tbl *Table, when string) bool {
 			// catch a one-in-a-thousand failure is not a check. The key and the
 			// position are the entire content of both properties being asserted.
 			rows, err := tbl.readParquetCols(filepath.Join(tbl.Dir, rel), nil,
-				[]string{tbl.Key})
+				tbl.KeyCols)
 			if err != nil {
 				t.Errorf("%s: read %s: %v", when, rel, err)
 				return false
@@ -83,7 +83,7 @@ func checkInvariants(t *testing.T, tbl *Table, when string) bool {
 				if dead[i] {
 					continue
 				}
-				k := tbl.keyOf(r[tbl.Key])
+				k := tbl.rowKey(r)
 				live[k] = append(live[k], liveAt{rel, i})
 			}
 		}

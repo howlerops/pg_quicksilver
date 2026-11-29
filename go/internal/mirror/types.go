@@ -331,7 +331,7 @@ func (t *Table) bloomColumnsFor(cols []string) []string {
 	}
 	var out []string
 	for _, c := range cols {
-		if c == t.Key || arrowType(t.typeOf(c)) == arrow.DataType(uuidArrowType) {
+		if t.isKeyCol(c) || arrowType(t.typeOf(c)) == arrow.DataType(uuidArrowType) {
 			out = append(out, c)
 		}
 	}

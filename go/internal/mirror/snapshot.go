@@ -163,12 +163,25 @@ func (t *Table) snapshotRows(ctx context.Context, conn *pgx.Conn, atLSN string) 
 	// of reading ten million keys back out of the one just written.
 	var kb *kidxBuilder
 	ki := -1
+	// The positions of the key columns in Order, in KeyCols order: a composite
+	// key is assembled from them, one row at a time.
+	kis := make([]int, 0, len(t.KeyCols))
 	if DiskIndex {
 		kb = t.newKidxBuilder(name, 0, false)
 		for i, c := range t.Order {
 			if c == t.Key {
 				ki = i
 			}
+		}
+		for _, kc := range t.KeyCols {
+			for i, c := range t.Order {
+				if c == kc {
+					kis = append(kis, i)
+				}
+			}
+		}
+		if len(kis) != len(t.KeyCols) {
+			ki = -1 // a key column the table does not have: no index
 		}
 	}
 	n := 0
@@ -180,7 +193,7 @@ func (t *Table) snapshotRows(ctx context.Context, conn *pgx.Conn, atLSN string) 
 			if ki < 0 {
 				kb.abort()
 				kb = nil
-			} else if err := kb.add(t.keyOf(vals[ki]), int32(n), 0, false); err != nil || kb.nExtras > 0 {
+			} else if err := kb.add(t.keyOfVals(vals, kis, ki), int32(n), 0, false); err != nil || kb.nExtras > 0 {
 				kb.abort()
 				kb = nil
 			}

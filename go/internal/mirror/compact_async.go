@@ -222,7 +222,7 @@ func (t *Table) BeginCompaction() *Compaction {
 			// A rewrite is where patches stop being patches: the file it writes
 			// holds whole rows again.
 			for _, r := range got {
-				overlay[keyFor(numeric, r[t.Key])] = r
+				overlay[t.rowKey(r)] = r
 			}
 		}
 
@@ -301,7 +301,7 @@ func (t *Table) BeginCompaction() *Compaction {
 			err := t.forEachRows(filepath.Join(t.Dir, rel), deadOf(rel), nil, rowChunk,
 				func(rows []map[string]any, _ int) error {
 					for _, r := range rows {
-						k := keyFor(numeric, r[t.Key])
+						k := t.rowKey(r)
 						if p, ok := overlay[k]; ok {
 							applyPatch(r, p)
 						}
@@ -375,6 +375,7 @@ func (t *Table) rewriteSnapshot() *Table {
 	s := &Table{
 		Qualified:  t.Qualified,
 		Key:        t.Key,
+		KeyCols:    slices.Clone(t.KeyCols),
 		Dir:        t.Dir,
 		Columns:    maps.Clone(t.Columns),
 		Order:      slices.Clone(t.Order),

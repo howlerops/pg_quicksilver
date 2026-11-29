@@ -62,7 +62,13 @@ func main() {
 			boolCols[c] = true
 		}
 	}
-	t, err := mirror.New(*root, schema, name, order[0], cols, order)
+	// The mirror is keyed by the table's primary key, in key order, the same
+	// way the sidecar keys it. A table with no key is not one the mirror holds.
+	keys, err := ddl.PrimaryKeyColumns(ctx, conn, schema, name)
+	if err != nil {
+		fail("primary key: %v", err)
+	}
+	t, err := mirror.NewKeyed(*root, schema, name, keys, cols, order)
 	if err != nil {
 		fail("open mirror: %v", err)
 	}
@@ -116,17 +122,28 @@ func main() {
 // whoever reads it back to guessing, and the two failure modes it has to
 // separate — a lagging mirror and a wrong one — look identical without this.
 func explain(ctx context.Context, conn *pgx.Conn, t *mirror.Table, order []string) {
-	key := t.Key
+	// Rows are matched by their key, the primary key's members rendered as the
+	// comparison renders them, so a mirror row and a source row with one key
+	// meet whatever their Go types.
+	keys := t.KeyCols
+	key := strings.Join(keys, ",")
+	keyOf := func(r map[string]any) string {
+		parts := make([]string, len(keys))
+		for i, c := range keys {
+			parts[i] = mirror.Render(r[c])
+		}
+		return strings.Join(parts, "\x00")
+	}
 	m := map[string]map[string]any{}
 	_ = t.ReadLiveWithRetry(
 		func() { m = map[string]map[string]any{} },
 		func(r map[string]any) error {
-			m[fmt.Sprint(r[key])] = r
+			m[keyOf(r)] = r
 			return nil
 		})
 	s := map[string]map[string]any{}
 	_ = eachSourceRow(ctx, conn, t.Qualified, order, func(r map[string]any) error {
-		s[fmt.Sprint(r[key])] = r
+		s[keyOf(r)] = r
 		return nil
 	})
 
@@ -156,7 +173,7 @@ func explain(ctx context.Context, conn *pgx.Conn, t *mirror.Table, order []strin
 		}
 		if len(cols) > 0 && len(differing) < 5 {
 			differing = append(differing, fmt.Sprintf("%s=%s differs in %s",
-				key, k, strings.Join(cols, ",")))
+				key, strings.ReplaceAll(k, "\x00", ","), strings.Join(cols, ",")))
 		}
 	}
 
@@ -177,7 +194,7 @@ func explain(ctx context.Context, conn *pgx.Conn, t *mirror.Table, order []strin
 		if i >= 3 {
 			break
 		}
-		fmt.Printf("  missing from mirror: %s=%s\n", key, k)
+		fmt.Printf("  missing from mirror: %s=%s\n", key, strings.ReplaceAll(k, "\x00", ","))
 	}
 }
 
