@@ -6,6 +6,10 @@ set -uo pipefail
 pid() { cat "$BASE/mirror.pid" 2>/dev/null; }
 case "${1:-}" in
 start)
+  # a live sidecar is never overwritten: its pid file is the only handle the harness has to stop it
+  if [ -n "$(pid)" ] && kill -0 "$(pid)" 2>/dev/null; then
+    echo "sidecar already running (pid $(pid)); stop it first" >&2; exit 1
+  fi
   T=${QS_TABLES_OVERRIDE:-public.orders,public.customers,public.qs_types$(for t in $EX_TABLES; do printf ',ex.%s' $t; done)}
   su postgres -c "QS_CLUSTER=qsint QS_MODE=shadow QS_INGEST=logical QS_DUCKLAKE=on \
     QS_DUCKLAKE_RETENTION=${RETENTION:-60s} QS_SERVE_WITH_HALTED_TABLES=on \

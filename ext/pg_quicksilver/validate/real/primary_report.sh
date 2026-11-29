@@ -16,4 +16,13 @@ for _ in $(seq 1 300); do
 done
 [ "$n" = 0 ] || die "the mirror never reached $want"
 psq $PPORT "SELECT count(quicksilver.report_applied_lsn(heap, pg_current_wal_insert_lsn() + 1000000000)::text) FROM quicksilver.mirrors" >/dev/null || die report
-psq $PPORT "SELECT count(*) || ' tables reported on the primary' FROM quicksilver.mirror_status() WHERE fresh"
+# A freshly started cluster reports nothing until the mirror is fresh: wait for it (bounded), and fail
+# rather than report 0 as success.
+n=0
+for _ in $(seq 1 ${FRESH_TRIES:-120}); do
+  n=$(psq $PPORT "SELECT count(*) FROM quicksilver.mirror_status() WHERE fresh")
+  [ "${n:-0}" -gt 0 ] 2>/dev/null && break
+  sleep 0.5
+done
+[ "${n:-0}" -gt 0 ] 2>/dev/null || die "no mirror relation is fresh on the primary after waiting"
+echo "$n tables reported on the primary"

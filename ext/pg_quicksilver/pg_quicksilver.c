@@ -17,6 +17,10 @@
 #include <float.h>
 #include <limits.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #include "access/htup_details.h"
 #include "access/parallel.h"
@@ -57,6 +61,7 @@
 #include "parser/parse_relation.h"
 #include "parser/parsetree.h"
 #include "storage/condition_variable.h"
+#include "storage/fd.h"
 #include "storage/ipc.h"
 #include "storage/lmgr.h"
 #include "storage/lwlock.h"
@@ -172,6 +177,15 @@ static bool qs_log_decisions = false;
 static bool qs_tolerate_lost_errors = false;
 static int	qs_negative_ttl = 60;
 static int	qs_stats_max = 2000;
+/* Defaults of quicksilver.recycle_after_statements / quicksilver.recycle_above_mb (see qs_duck_count) */
+#define RECYCLE_AFTER_DEFAULT	5000
+#define RECYCLE_ABOVE_MB_DEFAULT	5
+/* DuckDB statements between two readings of the backend's memory (qs_duck_count) */
+#define QS_RECYCLE_PROBE_EVERY	64
+/* DuckDB statements an instance runs before its memory is taken as the baseline (qs_duck_count) */
+#define QS_RECYCLE_WARMUP	1000
+static int	qs_recycle_after = RECYCLE_AFTER_DEFAULT;	/* quicksilver.recycle_after_statements */
+static int	qs_recycle_above_mb = RECYCLE_ABOVE_MB_DEFAULT;	/* quicksilver.recycle_above_mb */
 
 /* ---------------------------------------------------------------- reasons */
 
@@ -259,7 +273,44 @@ typedef struct QsLsnEntry
 	QsLsnKey	key;
 	XLogRecPtr	lsn;
 	TimestampTz at;
+	/*
+	 * The role and timeline the node had when this LSN was reported. A report
+	 * vouches for a mirror only for that role and timeline (qs_report_vouches):
+	 * a standby's report says nothing once the node is promoted, whatever
+	 * quicksilver.max_lag says, and a primary's report says nothing once the
+	 * node is a standby again.
+	 */
+	bool		in_recovery;
+	TimeLineID	tli;
 } QsLsnEntry;
+
+/*
+ * The timeline this node is on now: the replay timeline while it is a standby
+ * (shared state, so a session that was opened before a promotion sees the same
+ * answer as a new one), the insertion timeline otherwise.
+ */
+static TimeLineID
+qs_node_tli(void)
+{
+	TimeLineID	tli = 0;
+
+	if (RecoveryInProgress())
+		(void) GetXLogReplayRecPtr(&tli);
+	else
+		tli = GetWALInsertionTimeLineIfSet();
+	return tli;
+}
+
+/*
+ * Whether a report still vouches for a mirror on this node: only if the node is
+ * in the role, and on the timeline, it had when the report was made. A promotion
+ * changes both, so a standby's report is void on the promoted node at once.
+ */
+static bool
+qs_report_vouches(const QsLsnEntry *e)
+{
+	return e->in_recovery == RecoveryInProgress() && e->tli == qs_node_tli();
+}
 
 /*
  * A join domain column this node reports complete (quicksilver.report_join_complete).
@@ -372,6 +423,10 @@ typedef struct QsMirror
 	Query	   *subquery;		/* SELECT <heap columns> [, companions] FROM mirror, rewritten */
 	uint64		key;			/* qs_mirror_key of the registry it was built under */
 	uint64		epoch;			/* qs_relcache_epoch when it was built began: a watched relation changed since, it is built again */
+	bool		subq_hashed;	/* subq_hash is the hash of subquery's text, computed once (qs_fp_mirror) */
+	uint64		subq_hash;
+	bool		fp_valid;		/* fp is the entry's fingerprint; cleared whenever the entry is built or copied */
+	uint64		fp;
 } QsMirror;
 
 /* One row of quicksilver.join_domains (all of them are kept, in qs_cache_cxt). */
@@ -515,6 +570,25 @@ static bool qs_duck_used = false;
 static bool qs_attach_open = false;
 static int	qs_mirror_live = 0;
 static bool qs_duck_dirty = false;
+
+/*
+ * The DuckDB instance of this backend is recycled (qs_duck_recycle) at the start of a top-level
+ * SELECT, where pg_duckdb allows it (qs_recycle_point). Why:
+ *
+ * qs_duck_due: a recycle is wanted: the instance is dirty (qs_duck_dirty), or the router has run
+ * quicksilver.recycle_after_statements statements on it, or its private memory has grown by
+ * quicksilver.recycle_above_mb since it was first used (qs_duck_count). A recycle that is not
+ * possible yet is tried again at the next top-level SELECT.
+ *
+ * qs_duck_stmts: DuckDB statements the router has started on this instance. qs_duck_base_kb:
+ * private anonymous memory (KB) when the instance was first used, -1 until then. qs_recycles_total:
+ * recycles of this backend's instance (quicksilver.duck_recycles()).
+ */
+static bool qs_duck_due = false;
+static int64 qs_duck_stmts = 0;
+static long qs_duck_base_kb = -1;
+static int64 qs_recycles_total = 0;
+static bool qs_recycle_refused_logged = false;
 static HTAB *qs_mirror_hash = NULL;
 static HTAB *qs_allow_hash = NULL;
 static HTAB *qs_name_hash = NULL;
@@ -558,7 +632,7 @@ static bool qs_decide_again = false;	/* this is the last of QS_DECIDE_ATTEMPTS a
  * approved (found by validate/real/freshness.py; docs/40).
  *
  * qs_pin() records every mirror's reported LSN at that moment; for the rest
- * of the transaction qs_applied_lsn() answers from the record. Waiting for a
+ * of the transaction qs_applied_at() answers from the record. Waiting for a
  * mirror to catch up is therefore only possible before the pin.
  */
 typedef struct QsPin
@@ -570,6 +644,23 @@ static bool qs_xact_pinned = false;
 static int	qs_npins = 0;
 static int	qs_pins_cap = 0;
 static QsPin *qs_pins = NULL;
+/*
+ * The role and timeline the pins were taken under. A promotion inside a
+ * transaction block changes both, and the pins then vouch for nothing: the
+ * read path answers "not vouched" for them, as it does for a live report.
+ */
+static bool qs_pin_recovery = false;
+static TimeLineID qs_pin_tli = 0;
+
+/* Why a mirror has no applied LSN on this node (qs_applied_at); OK when it has one. */
+typedef enum QsApplied
+{
+	QS_APPLIED_OK,				/* the LSN is set */
+	QS_APPLIED_NONE,			/* nothing reported for it on this node */
+	QS_APPLIED_BLOCKED,			/* reported 0/0: not to be read here */
+	QS_APPLIED_UNVOUCHED,		/* reported in another role or on another timeline */
+	QS_APPLIED_UNPINNED			/* registered after this transaction's snapshot was fixed */
+} QsApplied;
 
 /* the plan whose freshness was decided when it was made, in this transaction; used once */
 static void *qs_gated_plan = NULL;
@@ -593,6 +684,7 @@ static QsLast qs_last;
 
 /* hooks */
 static planner_hook_type prev_planner_hook = NULL;
+static ExecutorStart_hook_type prev_ExecutorStart = NULL;
 static ExecutorRun_hook_type prev_ExecutorRun = NULL;
 static ExecutorFinish_hook_type prev_ExecutorFinish = NULL;
 static ProcessUtility_hook_type prev_ProcessUtility = NULL;
@@ -613,7 +705,25 @@ PG_FUNCTION_INFO_V1(qs_decisions);
 PG_FUNCTION_INFO_V1(qs_reasons);
 PG_FUNCTION_INFO_V1(qs_reset);
 PG_FUNCTION_INFO_V1(qs_allowlist_problems);
+PG_FUNCTION_INFO_V1(qs_decision_work);
+
+/*
+ * The work the last routing decision of this session did on the mirror entries: what it copied, what
+ * it fingerprinted and serialized, and what it walked. Per decision (reset when qs_decide starts), so
+ * that the regression test can hold the cost of a statement to the columns it reads, not the table's
+ * width (quicksilver.decision_work()).
+ */
+typedef struct QsWork
+{
+	int64		targets_copied;		/* target list entries copied into a routed subquery */
+	int64		fp_columns;			/* columns walked to build a mirror entry's fingerprint */
+	int64		nodes_serialized;	/* subqueries serialized to build a fingerprint */
+	int64		vars_walked;		/* Vars examined when a mirror subquery was trimmed */
+} QsWork;
+
+static QsWork qs_work;
 PG_FUNCTION_INFO_V1(qs_attach_lakes_sql);
+PG_FUNCTION_INFO_V1(qs_duck_recycles);
 
 /* ================================================================ constructs */
 
@@ -990,10 +1100,11 @@ qs_storage_cast_ok(Oid htype, int32 hmod, Oid mtype, int32 mmod, bool *need_cast
  * them, plus COLUMNS, EXCLUDE and REPLACE, which DuckDB reads as star modifiers.
  * PostgreSQL's quote_identifier leaves most of these bare, so pg_duckdb writes
  * them that way, and DuckDB then either fails (AT, PIVOT, QUALIFY, ...) or may
- * read the name as something else. A column or table named so is not mirrored:
- * the statement is answered by the heap, with the name in its reason. (The
- * extension cannot quote them itself: the mirror subquery is deparsed by
- * pg_duckdb, and the mirror's own column names are the sidecar's.)
+ * read the name as something else. On the stock build a column or table named
+ * so is not mirrored: the statement is answered by the heap, with the name in
+ * its reason. The patched pg_duckdb quotes them, and then the refusal is lifted
+ * (qs_duck_keyword_refused). The mirror's own column names are the sidecar's,
+ * quoted by its view generator.
  * Sorted, for bsearch; lower case, compared without regard to case.
  */
 static const char *const qs_duck_keywords[] = {
@@ -1024,6 +1135,22 @@ qs_duck_keyword(const char *name)
 
 	return bsearch(&key, qs_duck_keywords, lengthof(qs_duck_keywords), sizeof(char *),
 				   qs_duck_keyword_cmp) != NULL;
+}
+
+/*
+ * The patched pg_duckdb quotes every name in the list above in the DuckDB SQL it
+ * writes, and defines duckdb.quotes_duckdb_keywords to say so (docs/40, "Keyword
+ * names"). Only then is a name in the list safe to mirror; the stock build writes
+ * it bare, and a table with one stays on the heap.
+ */
+static bool
+qs_duck_keyword_refused(const char *name)
+{
+	const char *quoted = GetConfigOption("duckdb.quotes_duckdb_keywords", true, false);
+
+	if (quoted != NULL && strcmp(quoted, "on") == 0)
+		return false;
+	return qs_duck_keyword(name);
 }
 
 static bool
@@ -1073,12 +1200,14 @@ qs_build_mirror(QsMirror *m)
 	 */
 	if (IsInParallelMode() || !IsTransactionState() || qs_duck_used || qs_duck_foreign)
 	{
+		m->fp_valid = false;
 		m->usable = false;
 		m->transient = true;
 		m->reason = IsInParallelMode() ? "mirror relation is not built inside a parallel operation (not waited for)"
 			: "mirror relation is not built while DuckDB works in this transaction (not waited for)";
 		return;
 	}
+	m->fp_valid = false;		/* the entry is changed below (or left unusable): its fingerprint is made again */
 	save_nest = NewGUCNestLevel();
 	(void) set_config_option("lock_timeout", QS_BUILD_LOCK_TIMEOUT, PGC_USERSET, PGC_S_SESSION,
 							 GUC_ACTION_SAVE, true, 0, false);
@@ -1181,7 +1310,7 @@ qs_build_mirror_body(QsMirror *m)
 		m->reason = "heap relation is not a plain table (partitioned, view or foreign)";
 	else if (heap->rd_rel->relpersistence != RELPERSISTENCE_PERMANENT)
 		m->reason = "heap relation is temporary or unlogged";
-	else if (qs_duck_keyword(RelationGetRelationName(heap)))
+	else if (qs_duck_keyword_refused(RelationGetRelationName(heap)))
 		m->reason = "heap relation is named like a DuckDB keyword: the mirror cannot write it in DuckDB's SQL";
 	else if (IsCatalogRelation(heap))
 		m->reason = "heap relation is a system catalog";
@@ -1201,7 +1330,7 @@ qs_build_mirror_body(QsMirror *m)
 		{
 			Form_pg_attribute att = TupleDescAttr(desc, i);
 
-			if (!att->attisdropped && qs_duck_keyword(NameStr(att->attname)))
+			if (!att->attisdropped && qs_duck_keyword_refused(NameStr(att->attname)))
 				m->reason = MemoryContextStrdup(qs_cache_cxt,
 												psprintf("column \"%s\" is named like a DuckDB keyword: the mirror's SQL cannot write it",
 														 NameStr(att->attname)));
@@ -1453,6 +1582,7 @@ qs_build_mirror_body(QsMirror *m)
 	}
 	old = MemoryContextSwitchTo(qs_cache_cxt);
 	m->subquery = copyObject(q);
+	m->subq_hashed = false;
 	m->joins = NIL;
 	foreach(lc, joinx)
 	{
@@ -2000,37 +2130,167 @@ qs_duck_end(bool failed)
 	return ok;
 }
 
-/* A DuckDB connection left holding an open result by an abort is replaced. */
+/*
+ * Private anonymous memory of this backend, in KB: the resident pages that are not shared
+ * (/proc/self/statm: resident minus shared, which holds the file-backed and shared-memory
+ * pages). -1 where /proc is not there.
+ */
+static long
+qs_anon_kb(void)
+{
+	FILE	   *f;
+	long		size = 0,
+				resident = 0,
+				shared = 0;
+	long		kb_per_page = sysconf(_SC_PAGESIZE) / 1024;
+
+	f = AllocateFile("/proc/self/statm", PG_BINARY_R);
+	if (f == NULL)
+		return -1;
+	if (fscanf(f, "%ld %ld %ld", &size, &resident, &shared) != 3)
+		resident = shared = -1;
+	FreeFile(f);
+	if (resident < 0 || shared < 0)
+		return -1;
+	return (resident - shared) * kb_per_page;
+}
+
+/*
+ * One DuckDB statement the router has started (qs_mirror_start), on the instance this backend has.
+ * Every one counts towards quicksilver.recycle_after_statements. The memory baseline is taken at the
+ * QS_RECYCLE_WARMUP-th statement after the instance was (re)created, and every QS_RECYCLE_PROBE_EVERY
+ * statements after that the memory is read against quicksilver.recycle_above_mb.
+ */
 static void
+qs_duck_count(void)
+{
+	qs_duck_stmts++;
+	if (qs_duck_base_kb < 0 && qs_duck_stmts >= QS_RECYCLE_WARMUP)
+	{
+		/* the instance has warmed up: its first statements allocate most of what it starts with */
+		qs_duck_base_kb = qs_anon_kb();
+		return;
+	}
+	if (qs_recycle_after > 0 && qs_duck_stmts >= qs_recycle_after)
+		qs_duck_due = true;
+	if (qs_recycle_above_mb > 0 && qs_duck_base_kb >= 0 && qs_duck_stmts % QS_RECYCLE_PROBE_EVERY == 0)
+	{
+		long		kb = qs_anon_kb();
+
+		if (kb >= 0 && kb - qs_duck_base_kb > (long) qs_recycle_above_mb * 1024)
+			qs_duck_due = true;
+	}
+}
+
+/*
+ * The procedure duckdb.recycle_ddb(). It is a procedure, which LookupFuncName does not find (it
+ * returned InvalidOid, so the recycle that qs_duck_dirty asks for never ran before this change):
+ * resolved the way CALL resolves it.
+ */
+static Oid
+qs_recycle_proc(void)
+{
+	ObjectWithArgs *owa = makeNode(ObjectWithArgs);
+
+	owa->objname = list_make2(makeString("duckdb"), makeString("recycle_ddb"));
+	owa->objargs = NIL;
+	owa->args_unspecified = false;
+	return LookupFuncWithArgs(OBJECT_PROCEDURE, owa, true);
+}
+
+/*
+ * Replace this backend's DuckDB instance: pg_duckdb's duckdb.recycle_ddb() drops its database and
+ * connection, and the next routed statement starts a new one and attaches the lakes again (the
+ * state below is reset so that it does). Called only from qs_recycle_point. pg_duckdb refuses the
+ * call where it is not a top-level statement or is in a transaction block; a refusal is caught,
+ * logged once at DEBUG1, and leaves the instance due: the next top-level SELECT tries again. The
+ * call runs as the mirror role where that is not a superuser, as every DuckDB call of ours does
+ * (qs_elev_begin), so that pg_duckdb accepts it; it grants nothing a role did not have.
+ *
+ * Returns true if the instance was recycled.
+ */
+static bool
 qs_duck_recycle(void)
 {
-	Oid			fn;
+	Oid			fn = InvalidOid;
 	QsElev		elev;
 	bool		save_busy = qs_busy;
+	volatile bool done = false;
+	MemoryContext old = CurrentMemoryContext;
 
-	if (!qs_duck_dirty)
-		return;
-	qs_duck_dirty = false;
-	qs_elev_begin(&elev);
-	fn = LookupFuncName(list_make2(makeString("duckdb"), makeString("recycle_ddb")), 0, NULL, true);
-	if (OidIsValid(fn))
+	elev.on = false;
+	qs_busy = true;
+	PG_TRY();
 	{
-		qs_busy = true;
-		PG_TRY();
+		qs_elev_begin(&elev);
+		fn = qs_recycle_proc();
+		if (OidIsValid(fn))
 		{
 			OidFunctionCall0(fn);
+			done = true;
 		}
-		PG_FINALLY();
-		{
-			qs_busy = save_busy;
-			qs_elev_end(&elev);
-		}
-		PG_END_TRY();
 	}
-	else
-		qs_elev_end(&elev);
+	PG_CATCH();
+	{
+		ErrorData  *ed;
+
+		MemoryContextSwitchTo(old);
+		ed = CopyErrorData();
+		FlushErrorState();
+		if (!qs_recycle_refused_logged)
+		{
+			qs_recycle_refused_logged = true;
+			elog(DEBUG1, "pg_quicksilver: DuckDB instance not recycled at this statement: %s",
+				 ed->message ? ed->message : "unknown error");
+		}
+		FreeErrorData(ed);
+	}
+	PG_END_TRY();
+	qs_elev_end(&elev);
+	qs_busy = save_busy;
+	if (!done)
+		return false;
+
+	qs_duck_dirty = false;
+	qs_duck_due = false;
+	qs_duck_stmts = 0;
+	qs_duck_base_kb = -1;
+#ifdef __GLIBC__
+	/* the freed instance is free heap; give what can be given back to the OS */
+	(void) malloc_trim(0);
+#endif
 	qs_lakes_attached = false;
+	qs_attach_open = false;
 	qs_attach_retry_at = 0;
+	qs_recycles_total++;
+	return true;
+}
+
+/*
+ * The start of a statement being planned, before our planner hook has handed it to pg_duckdb's
+ * (which marks the statement as not top-level, and then pg_duckdb refuses a recycle). A recycle
+ * happens here only for a SELECT that might run DuckDB, when nothing of DuckDB's is in use: no
+ * statement of this extension or of an identity switch is on the stack, no routed mirror node is
+ * live, DuckDB holds no transaction of this session's, and the statement is not in a transaction
+ * block (which is also what pg_duckdb requires of its procedure).
+ */
+static void
+qs_recycle_point(CmdType cmd)
+{
+	if (!qs_duck_dirty && !qs_duck_due)
+		return;
+	if (cmd != CMD_SELECT || qs_busy || qs_in_ext > 0 || qs_elev_open > 0 ||
+		qs_mirror_live > 0 || qs_duck_used || qs_duck_foreign || IsInParallelMode() ||
+		!IsTransactionState() || IsInTransactionBlock(true))
+		return;
+	(void) qs_duck_recycle();
+}
+
+/* quicksilver.duck_recycles(): recycles of this backend's DuckDB instance, by the router (qs_duck_recycle) */
+Datum
+qs_duck_recycles(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_INT64(qs_recycles_total);
 }
 
 /*
@@ -2194,12 +2454,32 @@ qs_fp_str(uint64 h, const char *s)
 	return h;
 }
 
+static uint64 qs_fp_mirror_calc(QsMirror *m);
+
+/*
+ * The fingerprint of a mirror entry, computed once for the entry as it is built (fp_valid). It is
+ * O(the entry's width), and every decision compares the digests of the entries it read twice: a
+ * fingerprint per decision made a thousand-column table cost O(width) each time.
+ */
 static uint64
 qs_fp_mirror(QsMirror *m)
+{
+	if (!m->fp_valid)
+	{
+		m->fp = qs_fp_mirror_calc(m);
+		m->fp_valid = true;
+	}
+	return m->fp;
+}
+
+static uint64
+qs_fp_mirror_calc(QsMirror *m)
 {
 	uint64		h = QS_FP_INIT;
 	ListCell   *lc;
 	int			i;
+
+	qs_work.fp_columns += m->natts;
 
 	h = qs_fp_bytes(h, &m->heap, sizeof(Oid));
 	h = qs_fp_bytes(h, &m->mirror, sizeof(Oid));
@@ -2227,10 +2507,22 @@ qs_fp_mirror(QsMirror *m)
 	}
 	if (m->subquery != NULL)
 	{
-		char	   *s = nodeToString(m->subquery);
+		/*
+		 * The subquery is the entry's own copy, fixed when the entry is built, and serializing it is
+		 * O(its width) on every decision: a wide table (a thousand columns after a DDL storm) made
+		 * each routed statement cost hundreds of milliseconds in an assert build. Hashed once.
+		 */
+		if (!m->subq_hashed)
+		{
+			char	   *s = nodeToString(m->subquery);
 
-		h = qs_fp_str(h, s);
-		pfree(s);
+			qs_work.nodes_serialized++;
+
+			m->subq_hash = qs_fp_str(QS_FP_INIT, s);
+			m->subq_hashed = true;
+			pfree(s);
+		}
+		h = qs_fp_bytes(h, &m->subq_hash, sizeof(uint64));
 	}
 	else
 		h = qs_fp_str(h, NULL);
@@ -2393,6 +2685,11 @@ qs_copy_mirror(QsMirror *dst, QsMirror *src)
 		dst->joins = lappend(dst->joins, c);
 	}
 	dst->subquery = src->subquery ? copyObject(src->subquery) : NULL;
+	/* the same subquery text, so the same hashes: what was computed for the source is not computed again */
+	dst->subq_hashed = src->subq_hashed;
+	dst->subq_hash = src->subq_hash;
+	dst->fp_valid = src->fp_valid;
+	dst->fp = src->fp;
 	dst->key = src->key;
 	dst->epoch = src->epoch;
 	MemoryContextSwitchTo(old);
@@ -3844,13 +4141,14 @@ qs_join_recheck(List *seen, uint64 *seen_gen)
 /* ---------------------------------------------------------------- freshness */
 
 static XLogRecPtr
-qs_reported_lsn(Oid relid, bool *blocked)
+qs_reported_lsn(Oid relid, bool *blocked, bool *unvouched)
 {
 	QsLsnKey	key;
 	QsLsnEntry *e;
 	XLogRecPtr	lsn = InvalidXLogRecPtr;
 
 	*blocked = false;
+	*unvouched = false;
 	if (!qs_shared)
 		return lsn;
 	memset(&key, 0, sizeof(key));
@@ -3863,6 +4161,8 @@ qs_reported_lsn(Oid relid, bool *blocked)
 		lsn = e->lsn;
 		/* 0/0 was reported: whoever writes the mirror on this node says not to read it */
 		*blocked = (lsn == InvalidXLogRecPtr);
+		/* made in another role or on another timeline: it vouches for nothing here */
+		*unvouched = !qs_report_vouches(e);
 	}
 	LWLockRelease(qs_shared->lock);
 	return lsn;
@@ -3880,44 +4180,85 @@ qs_current_lsn(void)
 	return RecoveryInProgress() ? GetXLogReplayRecPtr(NULL) : GetXLogInsertRecPtr();
 }
 
+/*
+ * What a mirror's applied LSN is on this node for the statement, and why there is
+ * none. This is the ONE accessor: the read path, the gate, the execution check and
+ * quicksilver.mirror_status() all take their LSN here, so they cannot disagree
+ * about one mirror (mirror_status used to read it twice, once for the column and
+ * once inside the freshness check).
+ */
 static XLogRecPtr
-qs_applied_lsn(QsMirror *m)
+qs_applied_at(QsMirror *m, QsApplied *st)
 {
 	bool		blocked;
+	bool		unvouched;
 	XLogRecPtr	r;
 
 	if (qs_xact_pinned)
 	{
 		int			i;
 
+		/* a promotion inside this transaction voids what was pinned under the old role */
+		if (qs_pin_recovery != RecoveryInProgress() || qs_pin_tli != qs_node_tli())
+		{
+			*st = QS_APPLIED_UNVOUCHED;
+			return InvalidXLogRecPtr;
+		}
 		for (i = 0; i < qs_npins; i++)
 			if (qs_pins[i].heap == m->heap)
+			{
+				*st = qs_pins[i].lsn == InvalidXLogRecPtr ? QS_APPLIED_UNPINNED : QS_APPLIED_OK;
 				return qs_pins[i].lsn;
-		return InvalidXLogRecPtr;	/* registered after this transaction's snapshot was fixed */
+			}
+		*st = QS_APPLIED_UNPINNED;	/* registered after this transaction's snapshot was fixed */
+		return InvalidXLogRecPtr;
 	}
-	r = qs_reported_lsn(m->heap, &blocked);
+	r = qs_reported_lsn(m->heap, &blocked, &unvouched);
 
+	/*
+	 * A report made in another role or timeline is not this node's answer, and
+	 * neither is the registry's column below: the report is the only thing that
+	 * vouches for a mirror on a node.
+	 */
+	if (unvouched)
+	{
+		*st = QS_APPLIED_UNVOUCHED;
+		return InvalidXLogRecPtr;
+	}
 	/*
 	 * The registry's column is the same on every node and each node has its
 	 * own mirror: a report of 0/0 here (halted, being rebuilt, not published)
-	 * is this node's answer and the column does not overrule it.
+	 * is this node's answer and the column does not overrule it. The column is
+	 * not stamped with a role, so it vouches only on a standby, the node a
+	 * sidecar feeds; on a primary the mirror is the node's own report
+	 * (validate/real/primary_report.sh).
 	 */
 	if (blocked)
+	{
+		*st = QS_APPLIED_BLOCKED;
 		return InvalidXLogRecPtr;
-	return Max(r, m->table_lsn);
+	}
+	if (!RecoveryInProgress())
+	{
+		*st = r == InvalidXLogRecPtr ? QS_APPLIED_NONE : QS_APPLIED_OK;
+		return r;
+	}
+	r = Max(r, m->table_lsn);
+	*st = r == InvalidXLogRecPtr ? QS_APPLIED_NONE : QS_APPLIED_OK;
+	return r;
 }
 
 /*
- * The reason a mirror that failed qs_fresh is given. A node that is not a
- * standby has no sidecar feeding its mirror, so a mirror that was fed and is
- * no longer fresh is the promoted node's case (Item F): the reason says that,
- * and keeps the detail of why. A mirror nothing ever reported on keeps the
- * generic reason, which is the answer on a node that never had a feed.
+ * The reason a mirror that failed the freshness check is given. A node that is not
+ * a standby has no sidecar feeding its mirror, so a report made in recovery that
+ * is no longer vouched for is the promoted node's case (Item F): the reason says
+ * that, and keeps the detail of why. Anything else keeps the generic reason, which
+ * is the answer on a node that never had a feed.
  */
 static QsReason
-qs_stale_reason(QsMirror *m, char *why, size_t whylen)
+qs_stale_reason(char *why, size_t whylen, QsApplied st)
 {
-	if (!RecoveryInProgress() && qs_applied_lsn(m) != InvalidXLogRecPtr)
+	if (!RecoveryInProgress() && st == QS_APPLIED_UNVOUCHED)
 	{
 		char		was[512];
 
@@ -3928,22 +4269,36 @@ qs_stale_reason(QsMirror *m, char *why, size_t whylen)
 	return QR_STALE;
 }
 
+/*
+ * The freshness check, given the LSN and state qs_applied_at returned for it.
+ * The role check is in qs_applied_at (a report from another role is unvouched
+ * whatever the bound says), so the bound below only ever sees a vouched LSN.
+ */
 static bool
-qs_fresh(QsMirror *m, XLogRecPtr now, char *why, size_t whylen)
+qs_fresh_at(QsMirror *m, XLogRecPtr applied, QsApplied st, XLogRecPtr now, char *why, size_t whylen)
 {
-	XLogRecPtr	applied = qs_applied_lsn(m);
 	int64		bound = m->max_lag >= 0 ? m->max_lag : (int64) qs_max_lag_kb * 1024;
 
 	if (applied == InvalidXLogRecPtr)
 	{
-		bool		blocked;
-
-		(void) qs_reported_lsn(m->heap, &blocked);
-		if (qs_xact_pinned && !blocked && qs_reported_lsn(m->heap, &blocked) != InvalidXLogRecPtr)
-			snprintf(why, whylen, "%s: nothing was reported for it when this transaction's lake snapshot was fixed", m->heapname);
-		else
-			snprintf(why, whylen, blocked ? "%s: its mirror on this node is reported unreadable (halted, rebuilding or not published)"
-				 : "%s: no applied LSN has been reported", m->heapname);
+		switch (st)
+		{
+			case QS_APPLIED_UNVOUCHED:
+				snprintf(why, whylen, "%s: its report on this node was made in another role or on another timeline; it is not vouched for until the sidecar reports again",
+						 m->heapname);
+				break;
+			case QS_APPLIED_BLOCKED:
+				snprintf(why, whylen, "%s: its mirror on this node is reported unreadable (halted, rebuilding or not published)",
+						 m->heapname);
+				break;
+			case QS_APPLIED_UNPINNED:
+				snprintf(why, whylen, "%s: nothing was reported for it when this transaction's lake snapshot was fixed",
+						 m->heapname);
+				break;
+			default:
+				snprintf(why, whylen, "%s: no applied LSN has been reported", m->heapname);
+				break;
+		}
 		return false;
 	}
 
@@ -4008,16 +4363,20 @@ qs_pin(void)
 	hash_seq_init(&seq, qs_mirror_hash);
 	while ((m = hash_seq_search(&seq)) != NULL)
 	{
+		QsApplied	st;
+
 		if (n >= qs_pins_cap)
 		{
 			hash_seq_term(&seq);
 			break;
 		}
 		qs_pins[n].heap = m->heap;
-		qs_pins[n].lsn = qs_applied_lsn(m);	/* live: not pinned yet */
+		qs_pins[n].lsn = qs_applied_at(m, &st);	/* live: not pinned yet */
 		n++;
 	}
 	qs_npins = n;
+	qs_pin_recovery = RecoveryInProgress();
+	qs_pin_tli = qs_node_tli();
 	qs_xact_pinned = true;
 }
 
@@ -4186,19 +4545,24 @@ qs_gate(List *heaps, XLogRecPtr now, bool reload, bool may_wait, double cost, ch
 				strlcpy(why, "the mirror is no longer registered", whylen);
 				can_wait = false;
 			}
-			else if (!qs_fresh(m, now, why, whylen))
+			else
 			{
-				state = qs_stale_reason(m, why, whylen);
-				/*
-				 * Nobody is going to report an LSN for it in the next few
-				 * milliseconds, or it is past this statement's position: a
-				 * report that is ahead of it does not come back down, so
-				 * waiting cannot help (the heap answers). Nor does a node
-				 * that is not a standby catch up: nothing feeds it.
-				 */
-				if (qs_applied_lsn(m) == InvalidXLogRecPtr || qs_applied_lsn(m) > now ||
-					!RecoveryInProgress())
-					can_wait = false;
+				QsApplied	st;
+				XLogRecPtr	applied = qs_applied_at(m, &st);
+
+				if (!qs_fresh_at(m, applied, st, now, why, whylen))
+				{
+					state = qs_stale_reason(why, whylen, st);
+					/*
+					 * Nobody is going to report an LSN for it in the next few
+					 * milliseconds, or it is past this statement's position: a
+					 * report that is ahead of it does not come back down, so
+					 * waiting cannot help (the heap answers). Nor does a node
+					 * that is not a standby catch up: nothing feeds it.
+					 */
+					if (applied == InvalidXLogRecPtr || applied > now || !RecoveryInProgress())
+						can_wait = false;
+				}
 			}
 			if (state >= 0)
 				break;
@@ -4389,17 +4753,214 @@ qs_relids_walker(Node *node, void *context)
 
 static bool qs_subst_walker(Node *node, void *context);
 
+/* the whole mirror subquery, copied: the fallback when only some of its columns can be kept */
+static Query *
+qs_whole_subquery(Query *sq)
+{
+	qs_work.targets_copied += list_length(sq->targetList);
+	return copyObject(sq);
+}
+
+/*
+ * The Vars of one range table entry in a query tree: the ones that name it at each level (levelsup
+ * counts the subqueries between). With a map, they are renumbered instead of collected.
+ */
+typedef struct QsTrim
+{
+	int			rti;			/* the entry's index in the query that holds it */
+	int			levelsup;		/* query levels between the walk and that query */
+	int			natts;			/* the mirror subquery's width, for the renumbering */
+	Bitmapset  *attnos;			/* the columns read (collect mode) */
+	int		   *map;			/* old attno -> new attno (renumber mode) */
+	bool		unsafe;			/* a whole-row reference, or a kind of entry this does not follow */
+} QsTrim;
+
+/*
+ * One column reference to the mirror: collected (collect mode) or renumbered (map mode). A column
+ * outside the subquery's width, or one the map did not keep, makes the walk unsafe.
+ */
+static void
+qs_trim_attno(AttrNumber *attno, QsTrim *t)
+{
+	if (*attno <= 0 || *attno > t->natts)
+		t->unsafe = true;
+	else if (t->map != NULL)
+	{
+		if (t->map[*attno] <= 0)
+			t->unsafe = true;
+		else
+			*attno = t->map[*attno];
+	}
+	else
+		t->attnos = bms_add_member(t->attnos, *attno);
+}
+
+static bool
+qs_trim_walker(Node *node, void *context)
+{
+	QsTrim	   *t = (QsTrim *) context;
+
+	if (node == NULL)
+		return false;
+	if (IsA(node, Var))
+	{
+		Var		   *v = (Var *) node;
+
+		qs_work.vars_walked++;
+		if ((int) v->varlevelsup == t->levelsup)
+		{
+			/*
+			 * The Var's own column, and its syntactic one: a Var that reads the mirror through a join
+			 * has varno = the join and varnosyn = the mirror, so both are checked on their own.
+			 */
+			if (v->varno == t->rti)
+				qs_trim_attno(&v->varattno, t);
+			if (v->varnosyn == t->rti && v->varattnosyn > 0)
+				qs_trim_attno(&v->varattnosyn, t);
+		}
+		return false;
+	}
+	if (IsA(node, Query))
+	{
+		bool		r;
+
+		t->levelsup++;
+		r = query_tree_walker((Query *) node, qs_trim_walker, t, QTW_EXAMINE_RTES_BEFORE);
+		t->levelsup--;
+		return r;
+	}
+	if (IsA(node, RangeTblEntry))
+	{
+		/* range_table_walker has walked the entry's subquery, join aliases, functions and values */
+		RangeTblEntry *r = (RangeTblEntry *) node;
+
+		switch (r->rtekind)
+		{
+			case RTE_RELATION:
+				if (r->tablesample != NULL)
+					t->unsafe = true;
+				break;
+			case RTE_SUBQUERY:
+			case RTE_JOIN:
+			case RTE_FUNCTION:
+			case RTE_VALUES:
+			case RTE_CTE:
+			case RTE_NAMEDTUPLESTORE:
+			case RTE_RESULT:
+				break;
+			default:
+				t->unsafe = true;
+				break;
+		}
+		return false;
+	}
+	return expression_tree_walker(node, qs_trim_walker, t);
+}
+
+/*
+ * The subquery a mirror relation is replaced by, for the statement q that reads it at rti. Only the
+ * columns the statement reads are copied and kept (renumbered, with the Vars that read them): pg_duckdb
+ * writes this subquery into DuckDB's SQL each time the statement runs, and DuckDB binds all of it,
+ * so a thousand-column table cost milliseconds per statement. A statement that reads no column
+ * (count(*)) keeps the first. Any other shape, or a whole-row reference, takes the whole subquery.
+ */
+static Query *
+qs_mirror_subquery(QsMirror *m, Query *q, int rti, RangeTblEntry *rte)
+{
+	Query	   *sq = m->subquery;
+	QsTrim		t;
+	Query		shell;
+	Query	   *out;
+	ListCell   *lc;
+	List	   *eref_names = NIL;
+	int		   *map;
+	int			idx = 0;
+	int			n = 0;
+
+	if (m->joins != NIL || sq->targetList == NIL || list_length(sq->targetList) != m->natts ||
+		sq->distinctClause != NIL || sq->groupClause != NIL || sq->havingQual != NULL ||
+		sq->sortClause != NIL || sq->limitCount != NULL || sq->limitOffset != NULL ||
+		sq->setOperations != NULL || sq->hasAggs || sq->hasWindowFuncs || sq->hasTargetSRFs ||
+		sq->hasDistinctOn || sq->rowMarks != NIL || sq->commandType != CMD_SELECT ||
+		(rte->alias != NULL && rte->alias->colnames != NIL) ||
+		rte->eref == NULL || list_length(rte->eref->colnames) != m->natts)
+		return qs_whole_subquery(sq);
+
+	/*
+	 * A join of the statement names its inputs' columns by number (joinleftcols, joinrightcols,
+	 * joinaliasvars): a statement with a join keeps the whole subquery, so none of them is renumbered.
+	 */
+	foreach(lc, q->rtable)
+	{
+		if (((RangeTblEntry *) lfirst(lc))->rtekind == RTE_JOIN)
+			return qs_whole_subquery(sq);
+	}
+
+	memset(&t, 0, sizeof(t));
+	t.rti = rti;
+	t.natts = m->natts;
+	query_tree_walker(q, qs_trim_walker, &t, QTW_EXAMINE_RTES_BEFORE);
+	if (t.unsafe)
+		return qs_whole_subquery(sq);
+
+	/* old attno -> new attno for the columns read, in order; none read keeps the first */
+	map = palloc0(sizeof(int) * (m->natts + 1));
+	for (idx = 1; idx <= m->natts; idx++)
+		if (bms_is_member(idx, t.attnos))
+			map[idx] = ++n;
+	if (n == 0)
+		map[1] = ++n;
+
+	/* the same query without its target list, then the kept entries copied one by one */
+	shell = *sq;
+	shell.targetList = NIL;
+	out = copyObject(&shell);
+	idx = 0;
+	n = 0;
+	foreach(lc, sq->targetList)
+	{
+		TargetEntry *tle = lfirst_node(TargetEntry, lc);
+
+		idx++;
+		if (map[idx] > 0)
+		{
+			TargetEntry *ne = copyObject(tle);
+
+			ne->resno = ++n;
+			out->targetList = lappend(out->targetList, ne);
+			eref_names = lappend(eref_names, copyObject(list_nth(rte->eref->colnames, idx - 1)));
+		}
+	}
+
+	t.map = map;
+	t.levelsup = 0;
+	t.unsafe = false;
+	query_tree_walker(q, qs_trim_walker, &t, QTW_EXAMINE_RTES_BEFORE);
+	if (t.unsafe)
+		elog(ERROR, "quicksilver: a mirror column reference changed between the scans of one statement");
+	{
+		Alias	   *a = copyObject(rte->eref);
+
+		a->colnames = eref_names;
+		rte->eref = a;
+	}
+	qs_work.targets_copied += n;
+	return out;
+}
+
 static void
 qs_subst_query(Query *q, QsSubst *s)
 {
 	ListCell   *lc;
 	List	   *perminfos = NIL;
+	int			rti = 0;
 
 	foreach(lc, q->rtable)
 	{
 		RangeTblEntry *rte = lfirst_node(RangeTblEntry, lc);
 		QsMirror   *m;
 
+		rti++;
 		if (rte->rtekind == RTE_RELATION)
 		{
 			m = qs_mirror_lookup(rte->relid);
@@ -4409,7 +4970,7 @@ qs_subst_query(Query *q, QsSubst *s)
 				return;
 			}
 			rte->rtekind = RTE_SUBQUERY;
-			rte->subquery = copyObject(m->subquery);
+			rte->subquery = qs_mirror_subquery(m, q, rti, rte);
 			/*
 			 * The companions follow the heap's columns in the subquery, so they
 			 * are named after them here: whatever reads the alias list by
@@ -5102,6 +5663,7 @@ qs_mirror_start(QsScanState *st, EState *estate)
 	}
 	PG_END_TRY();
 	qs_call_end(&call);
+	qs_duck_count();
 	INSTR_TIME_SET_CURRENT(t1);
 	INSTR_TIME_ACCUM_DIFF(st->mirror_time, t1, t0);
 	return true;
@@ -5337,7 +5899,6 @@ qs_begin_scan(CustomScanState *node, EState *estate, int eflags)
 		}
 	}
 	qs_pin();
-	qs_duck_recycle();
 	if (qs_attach_lakes(false) < 0)
 	{
 		/* the lake is not readable here now: the heap answers, and the detail says why */
@@ -5854,6 +6415,7 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 	List	   *join_used = NIL;
 
 	detail[0] = '\0';
+	memset(&qs_work, 0, sizeof(qs_work));
 	qs_cost(heap, &cost);
 
 #define QS_HEAP(reason, det, constructs) \
@@ -5985,8 +6547,14 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 	{
 		now = qs_current_lsn();
 		foreach(lc, w.mirrors)
-			if (!qs_fresh((QsMirror *) lfirst(lc), now, detail, sizeof(detail)))
-				QS_HEAP(qs_stale_reason((QsMirror *) lfirst(lc), detail, sizeof(detail)), detail, NIL);
+		{
+			QsMirror   *wm = (QsMirror *) lfirst(lc);
+			QsApplied	st;
+			XLogRecPtr	applied = qs_applied_at(wm, &st);
+
+			if (!qs_fresh_at(wm, applied, st, now, detail, sizeof(detail)))
+				QS_HEAP(qs_stale_reason(detail, sizeof(detail), st), detail, NIL);
+		}
 	}
 
 	/* the executor will say so properly; do not even ask the mirror */
@@ -6030,7 +6598,6 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 	 * of the registry this decision points into, a registry that moved under
 	 * it sends the decision round again (it does not attach twice).
 	 */
-	qs_duck_recycle();
 	if (!qs_lakes_attached && qs_lakes != NIL &&
 		(qs_attach_retry_at == 0 || GetCurrentTimestamp() >= qs_attach_retry_at))
 	{
@@ -6270,6 +6837,7 @@ qs_planner(Query *parse, const char *query_string, int cursorOptions, ParamListI
 		return standard_planner(parse, query_string, cursorOptions, boundParams);
 	}
 	qs_retire_sweep();
+	qs_recycle_point(parse->commandType);
 	qs_in_ext++;
 	PG_TRY();
 	{
@@ -6399,6 +6967,23 @@ qs_ExecutorRun(QueryDesc *queryDesc, ScanDirection direction, uint64 count, bool
 		qs_in_ext--;
 	}
 	PG_END_TRY();
+}
+
+/*
+ * A statement whose plan is cached is not planned again, so the recycle point of the planner
+ * (qs_recycle_point) does not see it: this is the point for it. It comes before pg_duckdb's
+ * executor start hook, which marks a statement that is not a DuckDB plan as not top level, so
+ * the statement is still top level here if it is one at all (qs_in_ext is 0 outside a run).
+ */
+static void
+qs_ExecutorStart(QueryDesc *queryDesc, int eflags)
+{
+	if (queryDesc->operation == CMD_SELECT)
+		qs_recycle_point(CMD_SELECT);
+	if (prev_ExecutorStart)
+		prev_ExecutorStart(queryDesc, eflags);
+	else
+		standard_ExecutorStart(queryDesc, eflags);
 }
 
 static void
@@ -6667,6 +7252,8 @@ qs_report_applied_lsn_impl(PG_FUNCTION_ARGS)
 	{
 		e->lsn = lsn;			/* the reporter knows; it may go backwards after a rebuild */
 		e->at = GetCurrentTimestamp();
+		e->in_recovery = RecoveryInProgress();
+		e->tli = qs_node_tli();
 	}
 	LWLockRelease(qs_shared->lock);
 	qs_lsn_swept = qs_load_count;
@@ -6680,6 +7267,8 @@ qs_report_applied_lsn_impl(PG_FUNCTION_ARGS)
 		{
 			e->lsn = lsn;
 			e->at = GetCurrentTimestamp();
+			e->in_recovery = RecoveryInProgress();
+			e->tli = qs_node_tli();
 		}
 		LWLockRelease(qs_shared->lock);
 	}
@@ -6775,9 +7364,10 @@ qs_mirror_status_impl(PG_FUNCTION_ARGS)
 	{
 		Datum		values[9];
 		bool		nulls[9] = {0};
-		XLogRecPtr	applied = qs_applied_lsn(m);
+		QsApplied	st;
+		XLogRecPtr	applied = qs_applied_at(m, &st);	/* the one read: applied and fresh agree */
 		char		why[QS_DETAIL_LEN] = "";
-		bool		fresh = qs_fresh(m, now, why, sizeof(why));
+		bool		fresh = qs_fresh_at(m, applied, st, now, why, sizeof(why));
 		StringInfoData cols;
 		int			i;
 
@@ -6952,6 +7542,19 @@ qs_last_decision_impl(PG_FUNCTION_ARGS)
 	values[6] = Float8GetDatum(qs_last.rows);
 	tuplestore_putvalues(rsinfo->setResult, rsinfo->setDesc, values, nulls);
 	PG_RETURN_VOID();
+}
+
+/* quicksilver.decision_work(): what the last routing decision of this session did (see QsWork) */
+Datum
+qs_decision_work(PG_FUNCTION_ARGS)
+{
+	char		buf[256];
+
+	snprintf(buf, sizeof(buf),
+			 "{\"targets_copied\": %lld, \"fingerprint_columns\": %lld, \"nodes_serialized\": %lld, \"vars_walked\": %lld}",
+			 (long long) qs_work.targets_copied, (long long) qs_work.fp_columns,
+			 (long long) qs_work.nodes_serialized, (long long) qs_work.vars_walked);
+	return DirectFunctionCall1(jsonb_in, CStringGetDatum(buf));
 }
 
 static Datum qs_forget_last_impl(PG_FUNCTION_ARGS);
@@ -7334,6 +7937,17 @@ _PG_init(void)
 	DefineCustomIntVariable("quicksilver.stats_max",
 							"Statements tracked by quicksilver.decisions.", NULL,
 							&qs_stats_max, 2000, 100, 1000000, PGC_POSTMASTER, 0, NULL, NULL, NULL);
+	DefineCustomIntVariable("quicksilver.recycle_after_statements",
+							"DuckDB statements the router runs on a backend's DuckDB instance before the instance is recycled. 0 turns this off.",
+							"A recycle drops pg_duckdb's DuckDB database and connection (duckdb.recycle_ddb()), and the next routed "
+							"statement attaches the lakes again, which costs about a quarter of a second. It is made at the start of a "
+							"top-level SELECT, never inside a transaction block or a function. See docs/16 and docs/40.",
+							&qs_recycle_after, RECYCLE_AFTER_DEFAULT, 0, INT_MAX, PGC_USERSET, 0, NULL, NULL, NULL);
+	DefineCustomIntVariable("quicksilver.recycle_above_mb",
+							"Recycle a backend's DuckDB instance once its private memory has grown by this much since the instance was first used. 0 turns this off.",
+							"Private memory is the resident memory that is not shared (/proc/self/statm), read every "
+							"64 statements. It works around a leak in DuckDB and DuckLake reads (bench/upstream/ducklake-read-leak).",
+							&qs_recycle_above_mb, RECYCLE_ABOVE_MB_DEFAULT, 0, INT_MAX, PGC_USERSET, GUC_UNIT_MB, NULL, NULL, NULL);
 	MarkGUCPrefixReserved("quicksilver");
 
 	EnableQueryId();
@@ -7365,6 +7979,8 @@ _PG_init(void)
 	shmem_startup_hook = qs_shmem_startup;
 	prev_planner_hook = planner_hook;
 	planner_hook = qs_planner;
+	prev_ExecutorStart = ExecutorStart_hook;
+	ExecutorStart_hook = qs_ExecutorStart;
 	prev_ExecutorRun = ExecutorRun_hook;
 	ExecutorRun_hook = qs_ExecutorRun;
 	prev_ExecutorFinish = ExecutorFinish_hook;

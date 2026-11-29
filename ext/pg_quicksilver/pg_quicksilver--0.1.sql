@@ -58,6 +58,18 @@ CREATE TABLE quicksilver.lakes (
     catalog  text NOT NULL CHECK (catalog LIKE '/%')
 );
 
+-- One row per sidecar (pod): the tables it is configured for, and when it last
+-- said so (go/cmd/qs-mirror/claims.go). The sidecars write it and the janitor on
+-- the primary reads it, both under the registry's advisory lock; a row whose
+-- tables nobody claims any more is what lets the janitor remove a registry row.
+-- No trigger: a claim changes no routing, so it must not invalidate the registry.
+CREATE TABLE quicksilver.sidecar_claims (
+    node    text PRIMARY KEY,
+    tables  text[] NOT NULL,
+    seen    timestamptz NOT NULL
+);
+REVOKE ALL ON quicksilver.sidecar_claims FROM PUBLIC;
+
 
 -- ---------------------------------------------------------------- allowlist
 -- What the mirror is known to answer exactly as PostgreSQL does. This is data:
@@ -149,6 +161,12 @@ CREATE FUNCTION quicksilver.report_join_complete(heap regclass, column_name name
 CREATE FUNCTION quicksilver.attach_lakes() RETURNS integer
     AS 'MODULE_PATHNAME', 'qs_attach_lakes_sql' LANGUAGE C;
 
+-- How many times this session's DuckDB instance has been recycled by the router
+-- (quicksilver.recycle_after_statements, quicksilver.recycle_above_mb, or an
+-- aborted mirror node). Counts this backend only.
+CREATE FUNCTION quicksilver.duck_recycles() RETURNS bigint
+    AS 'MODULE_PATHNAME', 'qs_duck_recycles' LANGUAGE C;
+
 CREATE FUNCTION quicksilver.mirror_status(
     OUT heap regclass, OUT mirror regclass, OUT usable boolean, OUT reason text,
     OUT unusable_columns text, OUT applied_lsn pg_lsn, OUT current_lsn pg_lsn,
@@ -165,6 +183,12 @@ CREATE FUNCTION quicksilver.last_decision(
     OUT side text, OUT reason text, OUT detail text, OUT constructs jsonb,
     OUT queryid bigint, OUT heap_cost float8, OUT mirrored_rows float8)
     RETURNS SETOF record AS 'MODULE_PATHNAME', 'qs_last_decision' LANGUAGE C;
+
+-- The work the last routing decision of this session did on the mirror entries: target list entries
+-- copied into the routed subquery, columns fingerprinted, subqueries serialized, Vars walked. It
+-- depends on the columns the statement reads, not on the table's width (a regression guard).
+CREATE FUNCTION quicksilver.decision_work() RETURNS jsonb
+    AS 'MODULE_PATHNAME', 'qs_decision_work' LANGUAGE C;
 
 -- So that a caller can tell "stayed on the heap" from "was never considered".
 CREATE FUNCTION quicksilver.forget_last() RETURNS void
