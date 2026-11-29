@@ -370,21 +370,21 @@ SELECT b, n * 2 FROM qt.h WHERE id = 1;
 (1 row)
 
 :last
- side |             reason             |                                       detail                                       
-------+--------------------------------+------------------------------------------------------------------------------------
- heap | construct not on the allowlist | function pg_catalog."numeric"(integer) (exact only as the operand of a comparison)
+ side |             reason             |                                                               detail                                                               
+------+--------------------------------+------------------------------------------------------------------------------------------------------------------------------------
+ heap | construct not on the allowlist | feature numeric arithmetic in a streaming position (an overflow would be raised after rows were sent; see docs/40 (Exact numeric))
 (1 row)
 
 SELECT b, n * 2.0 FROM qt.h WHERE id = 1;
-   b    | ?column? 
---------+----------
- mirror |    2.500
+  b   | ?column? 
+------+----------
+ heap |    2.500
 (1 row)
 
 :last
-  side  | reason |           detail           
---------+--------+----------------------------
- mirror | routed | quicksilver.route = mirror
+ side |             reason             |                                                               detail                                                               
+------+--------------------------------+------------------------------------------------------------------------------------------------------------------------------------
+ heap | construct not on the allowlist | feature numeric arithmetic in a streaming position (an overflow would be raised after rows were sent; see docs/40 (Exact numeric))
 (1 row)
 
 SELECT b FROM qt.h WHERE n > 1 AND id = 1;

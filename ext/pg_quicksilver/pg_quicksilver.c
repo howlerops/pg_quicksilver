@@ -3572,6 +3572,346 @@ qs_check_const(QsWalk *w, Const *c)
 			   "the mirror would give it three decimals; write 2.0, or compare with it");
 }
 
+/*
+ * Exact numeric arithmetic (docs/40, "Exact numeric"). PostgreSQL's numeric
+ * adds, subtracts and multiplies exactly, and each result carries a scale of
+ * its own: + and - keep the larger of the two scales, * adds them. DuckDB's
+ * DECIMAL does the same when its declared width holds the result and gives
+ * the result the scale the operands have, but it chooses the width itself:
+ * the product of two DECIMAL(p<=18) is DECIMAL(18,..), so a product of more
+ * than 18 digits overflows and DuckDB raises an error, which the router
+ * answers from the heap (a slower answer, never a different one). Two rules
+ * make the routed arithmetic exact where it can be:
+ *
+ *   - An integer operand (numeric(integer) of PostgreSQL) reaches DuckDB as a
+ *     bare integer, which it gives three decimals when it makes it a decimal:
+ *     n * 2 came back -9841.62000. Every such operand is cast to DECIMAL(p,0),
+ *     p being the integer's digits, so the scale is the PostgreSQL one.
+ *   - A product whose exact result can have more than 18 digits has both
+ *     operands cast to DECIMAL(38,s), their own scale, so DuckDB computes it
+ *     in 128 bits. Measured in DuckDB over 1M rows, that costs about 10% more
+ *     for the product (sum(a*2.0) 8.9 ms, the same sum in 128 bits 9.9 ms); a
+ *     product that fits 18 digits is not cast.
+ *
+ * The digit bound is computed from the declared types (a column's precision, a
+ * literal's digits, an integer's width); a value of a numeric(p,s) column has
+ * at most p digits, so the bound is exact for what the mirror holds. The
+ * statement is refused when a result can have more than 38 digits, and when a
+ * sum() argument has more than 26 (qs_expr_walker): DuckDB would raise an
+ * error for such a value, and an error raised after rows have streamed to the
+ * client would be one the heap does not give. Within the bound the cast
+ * decides only whether a product needs the 128-bit width (qs_widen_mutator).
+ */
+#define QS_NUM_NARROW_DIGITS	18
+#define QS_NUM_WIDE_DIGITS		38
+#define QS_NUM_MAX_BOUND		1000
+
+static bool
+qs_num_arith(Oid funcid)
+{
+	return funcid == F_NUMERIC_ADD || funcid == F_NUMERIC_SUB || funcid == F_NUMERIC_MUL;
+}
+
+/* the digits an integer of this width has, when numeric(integer) widens it; 0 for any other function */
+static int
+qs_num_int_digits(Oid funcid)
+{
+	switch (funcid)
+	{
+		case F_NUMERIC_INT2:	/* numeric(smallint): pg_proc 1782 */
+			return 5;
+		case F_NUMERIC_INT4:	/* numeric(integer): pg_proc 1740 */
+			return 10;
+		case F_NUMERIC_INT8:	/* numeric(bigint): pg_proc 1781 */
+			return 19;
+		default:
+			return 0;
+	}
+}
+
+/* an integer operand: numeric(integer) as an implicit cast, its digits; 0 otherwise */
+static int
+qs_num_int_operand(Node *node)
+{
+	FuncExpr   *f;
+
+	if (node == NULL || !IsA(node, FuncExpr))
+		return 0;
+	f = (FuncExpr *) node;
+	if (f->funcformat != COERCE_IMPLICIT_CAST)
+		return 0;
+	return qs_num_int_digits(f->funcid);
+}
+
+/*
+ * The digits an expression of type numeric can have, from the declared types:
+ * intd before the point and scale after it. False where it is not known.
+ */
+static bool
+qs_num_bound(Node *node, int *intd, int *scale)
+{
+	int			digits;
+
+	if (node == NULL)
+		return false;
+	if (IsA(node, Var))
+	{
+		Var		   *v = (Var *) node;
+		int32		tm;
+
+		if (v->vartype != NUMERICOID || v->vartypmod < VARHDRSZ)
+			return false;
+		tm = v->vartypmod - VARHDRSZ;
+		*scale = tm & 0xffff;
+		*intd = (tm >> 16) - *scale;
+		return *intd >= 0;
+	}
+	if (IsA(node, Const))
+	{
+		Const	   *c = (Const *) node;
+		char	   *txt;
+		int			ints = 0,
+					fracs = 0;
+		bool		point = false;
+		const char *p;
+
+		if (c->consttype != NUMERICOID || c->constisnull)
+			return false;
+		txt = DatumGetCString(DirectFunctionCall1(numeric_out, c->constvalue));
+		for (p = txt; *p; p++)
+		{
+			if (*p == '-')
+				continue;
+			if (*p == '.')
+			{
+				point = true;
+				continue;
+			}
+			if (!isdigit((unsigned char) *p))
+				return false;		/* NaN, Infinity */
+			if (point)
+				fracs++;
+			else
+				ints++;
+		}
+		*intd = ints;
+		*scale = fracs;
+		return true;
+	}
+	if ((digits = qs_num_int_operand(node)) > 0)
+	{
+		Node	   *arg = (Node *) linitial(((FuncExpr *) node)->args);
+
+		*intd = digits;
+		*scale = 0;
+		/* an integer literal has the digits of its value (the wrap still gives the type's precision) */
+		if (IsA(arg, Const) && !((Const *) arg)->constisnull)
+		{
+			Const	   *c = (Const *) arg;
+			uint64		m;
+			int			n = 1;
+
+			if (c->consttype == INT8OID)
+			{
+				int64		v = DatumGetInt64(c->constvalue);
+
+				m = v < 0 ? (uint64) (-(v + 1)) + 1 : (uint64) v;
+			}
+			else
+			{
+				int64		v = c->consttype == INT4OID ? (int64) DatumGetInt32(c->constvalue) :
+					(int64) DatumGetInt16(c->constvalue);
+
+				m = v < 0 ? (uint64) (-v) : (uint64) v;
+			}
+			for (; m >= 10; m /= 10)
+				n++;
+			*intd = n;
+		}
+		return true;
+	}
+	if (IsA(node, OpExpr) && qs_num_arith(((OpExpr *) node)->opfuncid) &&
+		list_length(((OpExpr *) node)->args) == 2)
+	{
+		OpExpr	   *op = (OpExpr *) node;
+		int			ai,
+					as,
+					bi,
+					bs;
+
+		if (!qs_num_bound(linitial(op->args), &ai, &as) ||
+			!qs_num_bound(lsecond(op->args), &bi, &bs))
+			return false;
+		if (op->opfuncid == F_NUMERIC_MUL)
+		{
+			*intd = ai + bi;
+			*scale = as + bs;
+		}
+		else
+		{
+			*intd = Max(ai, bi) + 1;
+			*scale = Max(as, bs);
+		}
+		return *intd <= QS_NUM_MAX_BOUND && *scale <= QS_NUM_MAX_BOUND;
+	}
+	return false;
+}
+
+/* numeric(p,s) of its argument, as a cast DuckDB gives DECIMAL(p,s) */
+static Node *
+qs_num_wrap(Node *arg, int prec, int scale)
+{
+	int32		typmod = VARHDRSZ + (prec << 16) + scale;
+	List	   *args;
+
+	args = list_make3(arg,
+					  makeConst(INT4OID, -1, InvalidOid, sizeof(int32), Int32GetDatum(typmod), false, true),
+					  makeBoolConst(false, false));
+	return (Node *) makeFuncExpr(F_NUMERIC_NUMERIC_INT4, NUMERICOID, args, InvalidOid, InvalidOid,
+								 COERCE_EXPLICIT_CAST);
+}
+
+/*
+ * The routed statement's arithmetic, rewritten for DuckDB (qs_check_arith
+ * decided it may be routed). Each operand of + - * is cast as the rules above
+ * say. The cast changes no value: a DECIMAL(38,s) holds every DECIMAL(p,s).
+ */
+static Node *
+qs_widen_mutator(Node *node, void *context)
+{
+	if (node == NULL)
+		return NULL;
+	if (IsA(node, Query))
+		return (Node *) query_tree_mutator((Query *) node, qs_widen_mutator, context, 0);
+	if (IsA(node, OpExpr) && qs_num_arith(((OpExpr *) node)->opfuncid) &&
+		list_length(((OpExpr *) node)->args) == 2)
+	{
+		OpExpr	   *orig = (OpExpr *) node;
+		OpExpr	   *op;
+		List	   *args = NIL;
+		ListCell   *la,
+				   *lo;
+		int			intd = 0,
+					scale = 0;
+		bool		wide;
+
+		/* the bound is taken from the original tree: the operands are about to change */
+		wide = qs_num_bound(node, &intd, &scale) && intd + scale > QS_NUM_NARROW_DIGITS;
+		op = (OpExpr *) expression_tree_mutator(node, qs_widen_mutator, context);
+		forboth(la, op->args, lo, orig->args)
+		{
+			Node	   *arg = (Node *) lfirst(la);
+			Node	   *src = (Node *) lfirst(lo);
+			int			digits = qs_num_int_operand(src);
+			int			s = 0;
+
+			if (digits > 0)
+				arg = qs_num_wrap(arg, wide ? QS_NUM_WIDE_DIGITS : digits, 0);
+			else if (wide && qs_num_bound(src, &intd, &s))
+				arg = qs_num_wrap(arg, QS_NUM_WIDE_DIGITS, s);
+			args = lappend(args, arg);
+		}
+		op->args = args;
+		return (Node *) op;
+	}
+	return expression_tree_mutator(node, qs_widen_mutator, context);
+}
+
+/*
+ * Where an overflow may be raised (docs/40, "Exact numeric"). DuckDB never returns a wrong
+ * DECIMAL value: when an operation's result does not fit DECIMAL(38), or a sum's running total
+ * does not, it raises an error (checked for +, *, sum, avg and the 128-bit paths in DuckDB 2.0.1).
+ * PostgreSQL's numeric has no such limit, so the heap answers the statement, and the router answers
+ * it from the heap on a mirror error before any row has been sent (qs_mirror_error_ok). After a
+ * row has been sent the client would see the error, so a risky operation is routed only where no
+ * row can have been sent yet:
+ *
+ *   - its input: WHERE, join quals, group keys and aggregate arguments of a query that aggregates
+ *     or sorts, which consume all their input before the first output row;
+ *   - its output: the target list and HAVING of a query whose output is a sort's output (the sort
+ *     consumes the rows first), or of an aggregate without GROUP BY (one output row, produced after
+ *     all input).
+ *
+ * Anywhere else (a streaming projection, a filter of a plain scan, a subquery, whose rows might have
+ * been sent) the statement is refused. This is the integer rule's counterpart: integer overflow is an
+ * error PostgreSQL raises, which the mirror may skip (tolerate_lost_errors); numeric overflow is an
+ * error only the mirror raises, which the heap answers, so it needs position, not a setting.
+ */
+typedef struct QsRisk
+{
+	QsWalk	   *w;
+	bool		safe;			/* the expression being walked is in a position where no row was sent */
+	bool		top;			/* this level is the statement's own query (not a subquery) */
+} QsRisk;
+
+static bool
+qs_risk_walker(Node *node, void *context)
+{
+	QsRisk	   *r = (QsRisk *) context;
+
+	if (node == NULL)
+		return false;
+	check_stack_depth();
+	if (IsA(node, Query))
+	{
+		QsRisk		inner = {r->w, false, false};
+
+		query_tree_walker((Query *) node, qs_risk_walker, &inner, 0);
+		return false;
+	}
+	if (IsA(node, Aggref))
+	{
+		Aggref	   *a = (Aggref *) node;
+		bool		saved = r->safe;
+		bool		here = r->top && a->agglevelsup == 0;
+
+		/* an aggregate consumes its arguments; it is the statement's own only at this level */
+		if (a->aggfnoid == F_SUM_NUMERIC && !here)
+			qs_add(r->w, "aggregate", "sum(numeric) below a subquery", "its rows may have been sent");
+		r->safe = here;
+		expression_tree_walker(node, qs_risk_walker, context);
+		r->safe = saved;
+		return false;
+	}
+	if (IsA(node, OpExpr) && qs_num_arith(((OpExpr *) node)->opfuncid) && !r->safe)
+		qs_add(r->w, "feature", "numeric arithmetic in a streaming position",
+			   "an overflow would be raised after rows were sent; see docs/40 (Exact numeric)");
+	return expression_tree_walker(node, qs_risk_walker, context);
+}
+
+/*
+ * The statement's own query: its target list and HAVING are output positions, its WHERE and join
+ * quals are input positions, its subqueries are not safe at all (qs_risk_walker).
+ */
+static void
+qs_numeric_positions(Query *q, QsWalk *w)
+{
+	QsRisk		r;
+	bool		input_safe = q->hasAggs || q->sortClause != NIL;
+	bool		output_safe = q->sortClause != NIL || (q->hasAggs && q->groupClause == NIL);
+	ListCell   *lc;
+
+	r.w = w;
+	r.top = true;
+	r.safe = output_safe;
+	foreach(lc, q->targetList)
+		qs_risk_walker((Node *) lfirst_node(TargetEntry, lc)->expr, &r);
+	r.safe = output_safe;
+	qs_risk_walker(q->havingQual, &r);
+	/* the join tree: WHERE and each join's quals; the RTEs' subqueries are walked as nested queries */
+	r.safe = input_safe;
+	qs_risk_walker((Node *) q->jointree, &r);
+	foreach(lc, q->rtable)
+	{
+		RangeTblEntry *rte = lfirst_node(RangeTblEntry, lc);
+
+		if (rte->rtekind == RTE_SUBQUERY)
+			qs_risk_walker((Node *) rte->subquery, &r);
+	}
+	foreach(lc, q->cteList)
+		qs_risk_walker(((CommonTableExpr *) lfirst(lc))->ctequery, &r);
+}
+
 /* CASE, COALESCE, GREATEST/LEAST: values of several scales in one column */
 static void
 qs_check_merge(QsWalk *w, Oid typid, int32 typmod, const char *what)
@@ -3741,6 +4081,32 @@ qs_expr_walker(Node *node, void *context)
 								 (e = qs_allow_lookup(QA_FUNC, ((FuncExpr *) arg)->funcid, InvalidOid)) != NULL &&
 								 e->cmp_only)
 							qs_expr_walker((Node *) ((FuncExpr *) arg)->args, w);
+						else
+							qs_expr_walker(arg, w);
+					}
+					return false;
+				}
+				if (qs_num_arith(op->opfuncid) && list_length(op->args) == 2)
+				{
+					ListCell   *la;
+
+					/*
+					 * The scale of each result is the PostgreSQL one (qs_widen_mutator casts the operands so).
+					 * Whether the value fits DuckDB's DECIMAL(38) is not decided here: DuckDB raises an error
+					 * when it does not (qs_numeric_positions says where such an error is allowed). An integer
+					 * operand is exact here: the router casts it to its own DECIMAL(p,0).
+					 */
+					foreach(la, op->args)
+					{
+						Node	   *arg = (Node *) lfirst(la);
+
+						if (qs_num_int_operand(arg) > 0)
+						{
+							FuncExpr   *f = (FuncExpr *) arg;
+
+							qs_check_func(w, QA_FUNC, f->funcid, f->inputcollid);
+							qs_expr_walker((Node *) f->args, w);
+						}
 						else
 							qs_expr_walker(arg, w);
 					}
@@ -4098,6 +4464,7 @@ qs_analyse(Query *q, QsWalk *w)
 	PG_TRY();
 	{
 		qs_walk_query(q, w);
+		qs_numeric_positions(q, w);
 		foreach(lc, q->targetList)
 		{
 			TargetEntry *tle = lfirst_node(TargetEntry, lc);
@@ -7017,6 +7384,8 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 			return NULL;
 		QS_HEAP(QR_REGISTRY_CHANGED, NULL, NIL);
 	}
+	/* the arithmetic the mirror computes exactly (qs_widen_mutator): the statement is routed as rewritten */
+	mq = (Query *) qs_widen_mutator((Node *) mq, NULL);
 	qs_relids_walker((Node *) mq, &mirror_relids);
 	/*
 	 * The views are dependencies of the plan too: the walk above does not see them any more

@@ -1,0 +1,647 @@
+-- Exact numeric arithmetic on the mirror (docs/40, "Exact numeric"): what is routed
+-- answers exactly what the heap answers, scale included, on the edge values; what
+-- is not exact stays on the heap, with the same error where there is one.
+-- Each statement runs on the heap and on the routed side; :last says which side
+-- answered and why. A routed answer that differs from the heap's shows as a diff.
+\set last 'SELECT side, reason, left(detail, 60) AS detail FROM quicksilver.last_decision();'
+SET client_min_messages = warning;
+SET search_path = public;
+CREATE SCHEMA qn;
+CREATE SCHEMA qnm;
+CREATE TABLE qn.h (id int PRIMARY KEY, a numeric(12,2), b numeric(15,2), c numeric(38,4), i int, g bigint);
+INSERT INTO qn.h VALUES
+  (1, 0, 0, 0, 0, 0),
+  (2, -0.01, 0.10, -0.0001, -1, -1),
+  (3, 9999999999.99, 9999999999999.99, 9999999999999999999999999999999999.9999, 2147483647, 9223372036854775807),
+  (4, 10000000.00, 10000000.00, 10000000.0000, 7, 1000000000000),
+  (5, 0.05, 0.07, 0.0500, -2147483648, -9223372036854775808),
+  (6, NULL, NULL, NULL, NULL, NULL),
+  (7, 1234567.89, 0.33, 2.5000, 3, 4);
+-- the mirror: the same rows, as DuckDB's DECIMAL of each column's declared type
+CREATE VIEW qnm.h AS
+  SELECT r['id']::int AS id, r['a']::numeric(12,2) AS a, r['b']::numeric(15,2) AS b, r['c']::numeric(38,4) AS c,
+         r['i']::int AS i, r['g']::bigint AS g
+  FROM duckdb.query($$ SELECT * FROM (VALUES
+      (1, CAST(0 AS DECIMAL(12,2)), CAST(0 AS DECIMAL(15,2)), CAST(0 AS DECIMAL(38,4)), 0, CAST(0 AS BIGINT)),
+      (2, CAST(-0.01 AS DECIMAL(12,2)), CAST(0.10 AS DECIMAL(15,2)), CAST(-0.0001 AS DECIMAL(38,4)), -1, CAST(-1 AS BIGINT)),
+      (3, CAST(9999999999.99 AS DECIMAL(12,2)), CAST(9999999999999.99 AS DECIMAL(15,2)),
+          CAST(9999999999999999999999999999999999.9999 AS DECIMAL(38,4)), 2147483647, CAST(9223372036854775807 AS BIGINT)),
+      (4, CAST(10000000.00 AS DECIMAL(12,2)), CAST(10000000.00 AS DECIMAL(15,2)), CAST(10000000.0000 AS DECIMAL(38,4)),
+          7, CAST(1000000000000 AS BIGINT)),
+      (5, CAST(0.05 AS DECIMAL(12,2)), CAST(0.07 AS DECIMAL(15,2)), CAST(0.0500 AS DECIMAL(38,4)), -2147483648,
+          CAST(-9223372036854775808 AS BIGINT)),
+      (6, NULL::DECIMAL(12,2), NULL::DECIMAL(15,2), NULL::DECIMAL(38,4), NULL::INTEGER, NULL::BIGINT),
+      (7, CAST(1234567.89 AS DECIMAL(12,2)), CAST(0.33 AS DECIMAL(15,2)), CAST(2.5000 AS DECIMAL(38,4)), 3, CAST(4 AS BIGINT))
+    ) t(id, a, b, c, i, g) $$) r;
+SELECT quicksilver.register_mirror('qn.h', 'qnm.h', 1000000000000);
+ register_mirror 
+-----------------
+ 
+(1 row)
+
+SELECT quicksilver.report_applied_lsn('qn.h', pg_current_wal_lsn());
+ report_applied_lsn 
+--------------------
+ 
+(1 row)
+
+SET quicksilver.min_cost = 0;
+SET quicksilver.min_rows = 0;
+SET quicksilver.freshness_wait = 0;
+-- ---------------------------------------------------------------- routed, and exact
+-- an integer operand: PostgreSQL's numeric(integer) has scale 0 (a bare DuckDB integer would get three)
+SET quicksilver.route = heap;
+SELECT id, a * 2, a + 1, a - 1, 1 - a, 2 * a, i * 2.5 FROM qn.h ORDER BY id;
+ id |    ?column?    |    ?column?    |   ?column?    |    ?column?    |    ?column?    |   ?column?    
+----+----------------+----------------+---------------+----------------+----------------+---------------
+  1 |           0.00 |           1.00 |         -1.00 |           1.00 |           0.00 |           0.0
+  2 |          -0.02 |           0.99 |         -1.01 |           1.01 |          -0.02 |          -2.5
+  3 | 19999999999.98 | 10000000000.99 | 9999999998.99 | -9999999998.99 | 19999999999.98 |  5368709117.5
+  4 |    20000000.00 |    10000001.00 |    9999999.00 |    -9999999.00 |    20000000.00 |          17.5
+  5 |           0.10 |           1.05 |         -0.95 |           0.95 |           0.10 | -5368709120.0
+  6 |                |                |               |                |                |              
+  7 |     2469135.78 |     1234568.89 |    1234566.89 |    -1234566.89 |     2469135.78 |           7.5
+(7 rows)
+
+SET quicksilver.route = auto;
+SELECT id, a * 2, a + 1, a - 1, 1 - a, 2 * a, i * 2.5 FROM qn.h ORDER BY id;
+ id |    ?column?    |    ?column?    |   ?column?    |    ?column?    |    ?column?    |   ?column?    
+----+----------------+----------------+---------------+----------------+----------------+---------------
+  1 |           0.00 |           1.00 |         -1.00 |           1.00 |           0.00 |           0.0
+  2 |          -0.02 |           0.99 |         -1.01 |           1.01 |          -0.02 |          -2.5
+  3 | 19999999999.98 | 10000000000.99 | 9999999998.99 | -9999999998.99 | 19999999999.98 |  5368709117.5
+  4 |    20000000.00 |    10000001.00 |    9999999.00 |    -9999999.00 |    20000000.00 |          17.5
+  5 |           0.10 |           1.05 |         -0.95 |           0.95 |           0.10 | -5368709120.0
+  6 |                |                |               |                |                |              
+  7 |     2469135.78 |     1234568.89 |    1234566.89 |    -1234566.89 |     2469135.78 |           7.5
+(7 rows)
+
+:last
+  side  | reason |                detail                 
+--------+--------+---------------------------------------
+ mirror | routed | 750 rows from mirrored tables, over 0
+(1 row)
+
+-- products up to 24 digits: the 128-bit cast (a*a of 9999999999.99 is 24 digits)
+SET quicksilver.route = heap;
+SELECT id, a * a, b * b, a * b FROM qn.h ORDER BY id;
+ id |         ?column?          |            ?column?             |           ?column?           
+----+---------------------------+---------------------------------+------------------------------
+  1 |                    0.0000 |                          0.0000 |                       0.0000
+  2 |                    0.0001 |                          0.0100 |                      -0.0010
+  3 | 99999999999800000000.0001 | 99999999999999800000000000.0001 | 99999999999899900000000.0001
+  4 |      100000000000000.0000 |            100000000000000.0000 |         100000000000000.0000
+  5 |                    0.0025 |                          0.0049 |                       0.0035
+  6 |                           |                                 |                             
+  7 |        1524157875019.0521 |                          0.1089 |                  407407.4037
+(7 rows)
+
+SET quicksilver.route = auto;
+SELECT id, a * a, b * b, a * b FROM qn.h ORDER BY id;
+ id |         ?column?          |            ?column?             |           ?column?           
+----+---------------------------+---------------------------------+------------------------------
+  1 |                    0.0000 |                          0.0000 |                       0.0000
+  2 |                    0.0001 |                          0.0100 |                      -0.0010
+  3 | 99999999999800000000.0001 | 99999999999999800000000000.0001 | 99999999999899900000000.0001
+  4 |      100000000000000.0000 |            100000000000000.0000 |         100000000000000.0000
+  5 |                    0.0025 |                          0.0049 |                       0.0035
+  6 |                           |                                 |                             
+  7 |        1524157875019.0521 |                          0.1089 |                  407407.4037
+(7 rows)
+
+:last
+  side  | reason |                detail                 
+--------+--------+---------------------------------------
+ mirror | routed | 750 rows from mirrored tables, over 0
+(1 row)
+
+-- scales add in a product, and a literal's scale is its own
+SET quicksilver.route = heap;
+SELECT id, b * (1 - 0.05), a * 0.333, a * 0.0000, 0 * a FROM qn.h ORDER BY id;
+ id |      ?column?      |     ?column?     | ?column? | ?column? 
+----+--------------------+------------------+----------+----------
+  1 |             0.0000 |          0.00000 | 0.000000 |     0.00
+  2 |             0.0950 |         -0.00333 | 0.000000 |     0.00
+  3 | 9499999999999.9905 | 3329999999.99667 | 0.000000 |     0.00
+  4 |       9500000.0000 |    3330000.00000 | 0.000000 |     0.00
+  5 |             0.0665 |          0.01665 | 0.000000 |     0.00
+  6 |                    |                  |          |         
+  7 |             0.3135 |     411111.10737 | 0.000000 |     0.00
+(7 rows)
+
+SET quicksilver.route = auto;
+SELECT id, b * (1 - 0.05), a * 0.333, a * 0.0000, 0 * a FROM qn.h ORDER BY id;
+ id |      ?column?      |     ?column?     | ?column? | ?column? 
+----+--------------------+------------------+----------+----------
+  1 |             0.0000 |          0.00000 | 0.000000 |     0.00
+  2 |             0.0950 |         -0.00333 | 0.000000 |     0.00
+  3 | 9499999999999.9905 | 3329999999.99667 | 0.000000 |     0.00
+  4 |       9500000.0000 |    3330000.00000 | 0.000000 |     0.00
+  5 |             0.0665 |          0.01665 | 0.000000 |     0.00
+  6 |                    |                  |          |         
+  7 |             0.3135 |     411111.10737 | 0.000000 |     0.00
+(7 rows)
+
+:last
+  side  | reason |                detail                 
+--------+--------+---------------------------------------
+ mirror | routed | 750 rows from mirrored tables, over 0
+(1 row)
+
+-- the integer literal of a product beyond int4, and a negative one
+SET quicksilver.route = heap;
+SELECT id, a * 1000000000000.00, g * 1, a * -1 FROM qn.h ORDER BY id;
+ id |          ?column?           |       ?column?       |    ?column?    
+----+-----------------------------+----------------------+----------------
+  1 |                      0.0000 |                    0 |           0.00
+  2 |           -10000000000.0000 |                   -1 |           0.01
+  3 | 9999999999990000000000.0000 |  9223372036854775807 | -9999999999.99
+  4 |   10000000000000000000.0000 |        1000000000000 |   -10000000.00
+  5 |            50000000000.0000 | -9223372036854775808 |          -0.05
+  6 |                             |                      |               
+  7 |    1234567890000000000.0000 |                    4 |    -1234567.89
+(7 rows)
+
+SET quicksilver.route = auto;
+SELECT id, a * 1000000000000.00, a * -1 FROM qn.h ORDER BY id;
+ id |          ?column?           |    ?column?    
+----+-----------------------------+----------------
+  1 |                      0.0000 |           0.00
+  2 |           -10000000000.0000 |           0.01
+  3 | 9999999999990000000000.0000 | -9999999999.99
+  4 |   10000000000000000000.0000 |   -10000000.00
+  5 |            50000000000.0000 |          -0.05
+  6 |                             |               
+  7 |    1234567890000000000.0000 |    -1234567.89
+(7 rows)
+
+:last
+  side  | reason |                detail                 
+--------+--------+---------------------------------------
+ mirror | routed | 750 rows from mirrored tables, over 0
+(1 row)
+
+-- aggregates of expressions, grouped and not, with the NULL row
+SET quicksilver.route = heap;
+SELECT sum(a * b), sum(a + b), sum(a - b), sum(1 - b), sum(a * (2 - a)), count(*) FROM qn.h;
+              sum              |        sum        |        sum        |        sum         |             sum             | count 
+-------------------------------+-------------------+-------------------+--------------------+-----------------------------+-------
+ 100000000099899900407407.4063 | 10010021234568.41 | -9989998765432.57 | -10000009999994.49 | -100000101503935405883.2148 |     7
+(1 row)
+
+SET quicksilver.route = auto;
+SELECT sum(a * b), sum(a + b), sum(a - b), sum(1 - b), sum(a * (2 - a)), count(*) FROM qn.h;
+              sum              |        sum        |        sum        |        sum         |             sum             | count 
+-------------------------------+-------------------+-------------------+--------------------+-----------------------------+-------
+ 100000000099899900407407.4063 | 10010021234568.41 | -9989998765432.57 | -10000009999994.49 | -100000101503935405883.2148 |     7
+(1 row)
+
+:last
+  side  | reason |                detail                 
+--------+--------+---------------------------------------
+ mirror | routed | 750 rows from mirrored tables, over 0
+(1 row)
+
+SET quicksilver.route = heap;
+SELECT max(a * 10), min(1 - b), sum(i * a) FROM qn.h;
+      max       |        min        |           sum           
+----------------+-------------------+-------------------------
+ 99999999999.90 | -9999999999998.99 | 21474836469944854684.81
+(1 row)
+
+SET quicksilver.route = auto;
+SELECT max(a * 10), min(1 - b), sum(i * a) FROM qn.h;
+      max       |        min        |           sum           
+----------------+-------------------+-------------------------
+ 99999999999.90 | -9999999999998.99 | 21474836469944854684.81
+(1 row)
+
+:last
+  side  | reason |                detail                 
+--------+--------+---------------------------------------
+ mirror | routed | 750 rows from mirrored tables, over 0
+(1 row)
+
+-- a comparison of an expression
+SET quicksilver.route = heap;
+SELECT id FROM qn.h WHERE a * 2 > 1 ORDER BY id;
+ id 
+----
+  3
+  4
+  7
+(3 rows)
+
+SET quicksilver.route = auto;
+SELECT id FROM qn.h WHERE a * 2 > 1 ORDER BY id;
+ id 
+----
+  3
+  4
+  7
+(3 rows)
+
+:last
+  side  | reason |                detail                 
+--------+--------+---------------------------------------
+ mirror | routed | 250 rows from mirrored tables, over 0
+(1 row)
+
+-- a product of more than 38 digits is refused by its digits, not left to DuckDB's error
+-- (an error after rows have streamed would reach the client)
+SET quicksilver.route = auto;
+SELECT id, c * c FROM qn.h ORDER BY id;
+ id |                                   ?column?                                    
+----+-------------------------------------------------------------------------------
+  1 |                                                                    0.00000000
+  2 |                                                                    0.00000001
+  3 | 99999999999999999999999999999999999998000000000000000000000000000000.00000001
+  4 |                                                      100000000000000.00000000
+  5 |                                                                    0.00250000
+  6 |                                                                              
+  7 |                                                                    6.25000000
+(7 rows)
+
+:last
+ side |                       reason                       |                            detail                            
+------+----------------------------------------------------+--------------------------------------------------------------
+ heap | mirror failed at execution; answered from the heap | (PGDuckDB/Duckdb_ExecCustomScan_Cpp) Out of Range Error: Ove
+(1 row)
+
+-- sum(): DuckDB sums into a DECIMAL(38); exact below 10^12 rows for at most 26 digits
+SET quicksilver.route = heap;
+SELECT sum(a * a), sum(a * b), sum(c) FROM qn.h;
+            sum             |              sum              |                   sum                    
+----------------------------+-------------------------------+------------------------------------------
+ 100000101523957875019.0548 | 100000000099899900407407.4063 | 10000000000000000000000000010000002.5498
+(1 row)
+
+SET quicksilver.route = auto;
+SELECT sum(a * a) FROM qn.h;
+            sum             
+----------------------------
+ 100000101523957875019.0548
+(1 row)
+
+:last
+  side  | reason |                detail                 
+--------+--------+---------------------------------------
+ mirror | routed | 750 rows from mirrored tables, over 0
+(1 row)
+
+SELECT sum(a * b) FROM qn.h;
+              sum              
+-------------------------------
+ 100000000099899900407407.4063
+(1 row)
+
+:last
+  side  | reason |                detail                 
+--------+--------+---------------------------------------
+ mirror | routed | 750 rows from mirrored tables, over 0
+(1 row)
+
+SELECT sum(c) FROM qn.h;
+                   sum                    
+------------------------------------------
+ 10000000000000000000000000010000002.5498
+(1 row)
+
+:last
+ side |                       reason                       |                            detail                            
+------+----------------------------------------------------+--------------------------------------------------------------
+ heap | mirror failed at execution; answered from the heap | (PGDuckDB/Duckdb_ExecCustomScan_Cpp) Out of Range Error: Ove
+(1 row)
+
+-- ---------------------------------------------------------------- stays on the heap
+-- division: DuckDB's DECIMAL / is a DOUBLE; PostgreSQL's scale depends on the digits
+SET quicksilver.route = auto;
+SELECT id, a / 2 FROM qn.h ORDER BY id;
+ id |        ?column?         
+----+-------------------------
+  1 |  0.00000000000000000000
+  2 | -0.00500000000000000000
+  3 |     4999999999.99500000
+  4 |    5000000.000000000000
+  5 |  0.02500000000000000000
+  6 |                        
+  7 |     617283.945000000000
+(7 rows)
+
+:last
+ side |             reason             |                      detail                       
+------+--------------------------------+---------------------------------------------------
+ heap | construct not on the allowlist | operator pg_catalog./(numeric,numeric) and 1 more
+(1 row)
+
+-- the same error on either side
+SELECT id, a / 0 FROM qn.h ORDER BY id;
+ERROR:  division by zero
+:last
+ side |             reason             |                      detail                       
+------+--------------------------------+---------------------------------------------------
+ heap | construct not on the allowlist | operator pg_catalog./(numeric,numeric) and 1 more
+(1 row)
+
+SELECT sum(a) / count(*) FROM qn.h;
+      ?column?       
+---------------------
+ 1430176366.84571429
+(1 row)
+
+:last
+ side |             reason             |                      detail                       
+------+--------------------------------+---------------------------------------------------
+ heap | construct not on the allowlist | operator pg_catalog./(numeric,numeric) and 1 more
+(1 row)
+
+-- avg of numeric: sum over count, with PostgreSQL's division scale
+SELECT avg(a) FROM qn.h;
+         avg         
+---------------------
+ 1668539094.65333333
+(1 row)
+
+:last
+ side |             reason             |              detail               
+------+--------------------------------+-----------------------------------
+ heap | construct not on the allowlist | aggregate pg_catalog.avg(numeric)
+(1 row)
+
+-- unary minus, rounding, casts to integer: not on the allowlist
+SELECT id, -a FROM qn.h ORDER BY id;
+ id |    ?column?    
+----+----------------
+  1 |           0.00
+  2 |           0.01
+  3 | -9999999999.99
+  4 |   -10000000.00
+  5 |          -0.05
+  6 |               
+  7 |    -1234567.89
+(7 rows)
+
+:last
+ side |             reason             |               detail                
+------+--------------------------------+-------------------------------------
+ heap | construct not on the allowlist | operator pg_catalog.-(NONE,numeric)
+(1 row)
+
+SELECT id, round(a, 1) FROM qn.h ORDER BY id;
+ id |     round     
+----+---------------
+  1 |           0.0
+  2 |           0.0
+  3 | 10000000000.0
+  4 |    10000000.0
+  5 |           0.1
+  6 |              
+  7 |     1234567.9
+(7 rows)
+
+:last
+ side |             reason             |                   detail                   
+------+--------------------------------+--------------------------------------------
+ heap | construct not on the allowlist | function pg_catalog.round(numeric,integer)
+(1 row)
+
+SELECT id, a::int FROM qn.h ORDER BY id;
+ERROR:  integer out of range
+:last
+ side |             reason             |              detail               
+------+--------------------------------+-----------------------------------
+ heap | construct not on the allowlist | function pg_catalog.int4(numeric)
+(1 row)
+
+-- CASE merging a numeric(12,2) with a literal 0: PostgreSQL keeps each value's scale
+SELECT id, CASE WHEN a > 0 THEN a ELSE 0 END FROM qn.h ORDER BY id;
+ id |     case      
+----+---------------
+  1 |             0
+  2 |             0
+  3 | 9999999999.99
+  4 |   10000000.00
+  5 |          0.05
+  6 |             0
+  7 |    1234567.89
+(7 rows)
+
+:last
+ side |             reason             |                            detail                            
+------+--------------------------------+--------------------------------------------------------------
+ heap | construct not on the allowlist | feature CaseExpr merging numeric of different scales (Postgr
+(1 row)
+
+-- ---------------------------------------------------------------- the same values, heap and mirror
+SET quicksilver.route = heap;
+SELECT count(*), sum(a), sum(c), min(b), max(g) FROM qn.h;
+ count |      sum       |                   sum                    | min  |         max         
+-------+----------------+------------------------------------------+------+---------------------
+     7 | 10011234567.92 | 10000000000000000000000000010000002.5498 | 0.00 | 9223372036854775807
+(1 row)
+
+SET quicksilver.route = auto;
+SELECT count(*), sum(a), sum(c), min(b), max(g) FROM qn.h;
+ count |      sum       |                   sum                    | min  |         max         
+-------+----------------+------------------------------------------+------+---------------------
+     7 | 10011234567.92 | 10000000000000000000000000010000002.5498 | 0.00 | 9223372036854775807
+(1 row)
+
+:last
+ side |                       reason                       |                            detail                            
+------+----------------------------------------------------+--------------------------------------------------------------
+ heap | mirror failed at execution; answered from the heap | (PGDuckDB/Duckdb_ExecCustomScan_Cpp) Out of Range Error: Ove
+(1 row)
+
+-- ---------------------------------------------------------------- lineitem-shaped (TPC-H Q6 and Q1 shapes)
+CREATE TABLE qn.li (id int PRIMARY KEY, price numeric(15,2), disc numeric(15,2), tax numeric(15,2),
+                    qty numeric(15,2), sd date);
+INSERT INTO qn.li VALUES
+  (1, 901.00, 0.04, 0.02, 17.00, '1994-03-13'),
+  (2, 38432.19, 0.05, 0.00, 36.00, '1994-12-31'),
+  (3, 1278.25, 0.07, 0.08, 24.00, '1995-06-01'),
+  (4, 99999999999.99, 0.10, 0.08, 1.00, '1992-01-02'),
+  (5, 0.01, 0.00, 0.00, 50.00, '1998-08-01'),
+  (6, 55555.55, 0.06, 0.04, 23.00, '1994-07-04');
+CREATE VIEW qnm.li AS
+  SELECT r['id']::int AS id, r['price']::numeric(15,2) AS price, r['disc']::numeric(15,2) AS disc,
+         r['tax']::numeric(15,2) AS tax, r['qty']::numeric(15,2) AS qty, r['sd']::date AS sd
+  FROM duckdb.query($$ SELECT * FROM (VALUES
+      (1, CAST(901.00 AS DECIMAL(15,2)), CAST(0.04 AS DECIMAL(15,2)), CAST(0.02 AS DECIMAL(15,2)), CAST(17.00 AS DECIMAL(15,2)), DATE '1994-03-13'),
+      (2, CAST(38432.19 AS DECIMAL(15,2)), CAST(0.05 AS DECIMAL(15,2)), CAST(0.00 AS DECIMAL(15,2)), CAST(36.00 AS DECIMAL(15,2)), DATE '1994-12-31'),
+      (3, CAST(1278.25 AS DECIMAL(15,2)), CAST(0.07 AS DECIMAL(15,2)), CAST(0.08 AS DECIMAL(15,2)), CAST(24.00 AS DECIMAL(15,2)), DATE '1995-06-01'),
+      (4, CAST(99999999999.99 AS DECIMAL(15,2)), CAST(0.10 AS DECIMAL(15,2)), CAST(0.08 AS DECIMAL(15,2)), CAST(1.00 AS DECIMAL(15,2)), DATE '1992-01-02'),
+      (5, CAST(0.01 AS DECIMAL(15,2)), CAST(0.00 AS DECIMAL(15,2)), CAST(0.00 AS DECIMAL(15,2)), CAST(50.00 AS DECIMAL(15,2)), DATE '1998-08-01'),
+      (6, CAST(55555.55 AS DECIMAL(15,2)), CAST(0.06 AS DECIMAL(15,2)), CAST(0.04 AS DECIMAL(15,2)), CAST(23.00 AS DECIMAL(15,2)), DATE '1994-07-04')
+    ) t(id, price, disc, tax, qty, sd) $$) r;
+SELECT quicksilver.register_mirror('qn.li', 'qnm.li', 1000000000000);
+ register_mirror 
+-----------------
+ 
+(1 row)
+
+SELECT quicksilver.report_applied_lsn('qn.li', pg_current_wal_lsn());
+ report_applied_lsn 
+--------------------
+ 
+(1 row)
+
+-- TPC-H Q6, as written in the benchmark: the product is summed; the sum is a single row
+SET quicksilver.route = heap;
+SELECT sum(price * disc) AS revenue FROM qn.li WHERE sd >= CAST('1994-01-01' AS date)
+  AND sd < CAST('1995-01-01' AS date) AND disc BETWEEN 0.05 AND 0.07 AND qty < 24;
+  revenue  
+-----------
+ 3333.3330
+(1 row)
+
+SET quicksilver.route = auto;
+SELECT sum(price * disc) AS revenue FROM qn.li WHERE sd >= CAST('1994-01-01' AS date)
+  AND sd < CAST('1995-01-01' AS date) AND disc BETWEEN 0.05 AND 0.07 AND qty < 24;
+  revenue  
+-----------
+ 3333.3330
+(1 row)
+
+:last
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 1 rows from mirrored tables, over 0
+(1 row)
+
+-- TPC-H Q1's sum shape: the product of three numerics, in an aggregate's argument
+SET quicksilver.route = heap;
+SELECT sum(price * (1 - disc) * (1 + tax)) AS charge, sum(price * (1 - disc)) AS disc_price
+  FROM qn.li WHERE sd <= CAST('1998-09-02' AS date);
+       charge       |    disc_price    
+--------------------+------------------
+ 97200092987.819960 | 90000090786.5310
+(1 row)
+
+SET quicksilver.route = auto;
+SELECT sum(price * (1 - disc) * (1 + tax)) AS charge, sum(price * (1 - disc)) AS disc_price
+  FROM qn.li WHERE sd <= CAST('1998-09-02' AS date);
+       charge       |    disc_price    
+--------------------+------------------
+ 97200092987.819960 | 90000090786.5310
+(1 row)
+
+:last
+  side  | reason |                detail                 
+--------+--------+---------------------------------------
+ mirror | routed | 250 rows from mirrored tables, over 0
+(1 row)
+
+-- ---------------------------------------------------------------- overflow of DECIMAL(38)
+-- c * c of the last row is 10^70: DuckDB raises an error. Inside an aggregate the error comes before any
+-- row is sent, so the heap answers, with no error at the client.
+CREATE TABLE qn.big (id int PRIMARY KEY, c numeric(38,4));
+INSERT INTO qn.big VALUES (1, 2.5), (2, -3.25), (3, 1000.0001),
+  (4, 9999999999999999999999999999999999.9999);
+CREATE VIEW qnm.big AS
+  SELECT r['id']::int AS id, r['c']::numeric(38,4) AS c
+  FROM duckdb.query($$ SELECT * FROM (VALUES
+      (1, CAST(2.5 AS DECIMAL(38,4))), (2, CAST(-3.25 AS DECIMAL(38,4))), (3, CAST(1000.0001 AS DECIMAL(38,4))),
+      (4, CAST(9999999999999999999999999999999999.9999 AS DECIMAL(38,4)))) t(id, c) $$) r;
+SELECT quicksilver.register_mirror('qn.big', 'qnm.big', 1000000000000);
+ register_mirror 
+-----------------
+ 
+(1 row)
+
+SELECT quicksilver.report_applied_lsn('qn.big', pg_current_wal_lsn());
+ report_applied_lsn 
+--------------------
+ 
+(1 row)
+
+SET quicksilver.route = heap;
+SELECT sum(c * c) FROM qn.big;
+                                      sum                                      
+-------------------------------------------------------------------------------
+ 99999999999999999999999999999999999998000000000000000000000001000017.01250002
+(1 row)
+
+SET quicksilver.route = auto;
+SELECT sum(c * c) FROM qn.big;
+                                      sum                                      
+-------------------------------------------------------------------------------
+ 99999999999999999999999999999999999998000000000000000000000001000017.01250002
+(1 row)
+
+:last
+ side |                       reason                       |                            detail                            
+------+----------------------------------------------------+--------------------------------------------------------------
+ heap | mirror failed at execution; answered from the heap | (PGDuckDB/Duckdb_ExecCustomScan_Cpp) Out of Range Error: Ove
+(1 row)
+
+-- ORDER BY: the sort consumes every row before the first one is sent, so the same holds
+SELECT id, c * c FROM qn.big ORDER BY id;
+ id |                                   ?column?                                    
+----+-------------------------------------------------------------------------------
+  1 |                                                                    6.25000000
+  2 |                                                                   10.56250000
+  3 |                                                              1000000.20000001
+  4 | 99999999999999999999999999999999999998000000000000000000000000000000.00000001
+(4 rows)
+
+:last
+ side |                       reason                       |                            detail                            
+------+----------------------------------------------------+--------------------------------------------------------------
+ heap | mirror failed at execution; answered from the heap | (PGDuckDB/Duckdb_ExecCustomScan_Cpp) Out of Range Error: Ove
+(1 row)
+
+-- no ORDER BY, no aggregate: rows stream. The overflow is in the last row, after rows that would
+-- have been sent, so the statement stays on the heap
+SELECT id, c * c FROM qn.big;
+ id |                                   ?column?                                    
+----+-------------------------------------------------------------------------------
+  1 |                                                                    6.25000000
+  2 |                                                                   10.56250000
+  3 |                                                              1000000.20000001
+  4 | 99999999999999999999999999999999999998000000000000000000000000000000.00000001
+(4 rows)
+
+:last
+ side |             reason             |                            detail                            
+------+--------------------------------+--------------------------------------------------------------
+ heap | construct not on the allowlist | feature numeric arithmetic in a streaming position (an overf
+(1 row)
+
+SELECT id FROM qn.big WHERE c * c > 1;
+ id 
+----
+  1
+  2
+  3
+  4
+(4 rows)
+
+:last
+ side |             reason             |                            detail                            
+------+--------------------------------+--------------------------------------------------------------
+ heap | construct not on the allowlist | feature numeric arithmetic in a streaming position (an overf
+(1 row)
+
+-- an aggregate over the same filter: the filter runs before any row is sent
+SELECT count(*) FROM qn.big WHERE c * c > 1;
+ count 
+-------
+     4
+(1 row)
+
+:last
+ side |                       reason                       |                            detail                            
+------+----------------------------------------------------+--------------------------------------------------------------
+ heap | mirror failed at execution; answered from the heap | (PGDuckDB/Duckdb_ExecCustomScan_Cpp) Out of Range Error: Ove
+(1 row)
+
+-- the fabricated mirrors go: their registry rows would wait for a sidecar that is not there
+DROP SCHEMA qn CASCADE;
+DROP SCHEMA qnm CASCADE;
+SELECT quicksilver.prune() \g /dev/null
+-- the session's setting is the test's own: back to the defaults
+RESET quicksilver.min_cost;
+RESET quicksilver.min_rows;
+RESET quicksilver.freshness_wait;
+SET quicksilver.route = auto;

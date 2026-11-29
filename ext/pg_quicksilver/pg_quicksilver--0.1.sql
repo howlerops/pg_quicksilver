@@ -102,7 +102,9 @@ REVOKE ALL ON quicksilver.sidecar_claims FROM PUBLIC;
 --             in finite_columns. Not used by any shipped row (docs/40).
 --   cmp       operator: a comparison. A bare literal or a cmp_only cast is
 --             exact as its direct operand.
---   cmp_only  function: exact only as the direct operand of a cmp operator.
+--   cmp_only  function: exact only as the direct operand of a cmp operator, or
+--             of numeric + - * (the router casts it to DECIMAL(p,0): see
+--             qs_widen_mutator, docs/40 "Exact numeric").
 --   io        cast: also as an I/O conversion.
 --   errors    PostgreSQL can raise an error from it (integer overflow) that the
 --             mirror's optimizer may never evaluate. Routed only under
@@ -288,6 +290,7 @@ FROM (VALUES
   ('function', 'int8(integer)', 'none', '{}'),
   ('function', '"numeric"(smallint)', 'none', '{cmp_only}'),
   ('function', '"numeric"(integer)', 'none', '{cmp_only}'),
+  ('function', '"numeric"(bigint)', 'none', '{cmp_only}'),
   -- aggregates
   ('aggregate', 'count()', 'none', '{}'),
   ('aggregate', 'count("any")', 'any', '{}'),

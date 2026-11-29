@@ -366,3 +366,74 @@ SELECT width_bucket(d, 0, 1000, 10), count(*) FROM ex.t_num GROUP BY 1 ORDER BY 
 SELECT count(DISTINCT iv) FROM ex.t_time;
 -- @id own-heap-dist-002
 SELECT count(DISTINCT ip) FROM ex.t_str;
+
+-- @id own-251
+SELECT sum(amount*2) FROM public.orders;
+-- @id own-252
+SELECT sum(1 - amount) FROM public.orders;
+-- @id own-253
+SELECT sum(amount + 1) FROM public.orders;
+-- @id own-254
+SELECT sum(amount - 1.5) FROM public.orders;
+-- @id own-255
+SELECT sum(amount * amount) FROM public.orders;
+-- @id own-256
+SELECT sum(amount * (1 - 0.05)) FROM public.orders;
+-- @id own-257
+SELECT sum(amount * customer_id) FROM public.orders;
+-- @id own-258
+SELECT sum(customer_id * amount) FROM public.orders;
+-- @id own-259
+SELECT sum(amount * 1000000000000.00) FROM public.orders;
+-- @id own-260
+SELECT sum(amount * (1 + 0.5) * (1 - 0.25)) FROM public.orders;
+-- @id own-261
+SELECT max(amount * 2), min(1 - amount) FROM public.orders;
+-- @id own-262
+SELECT id, amount * 2, 1 - amount FROM public.orders WHERE id <= 5 ORDER BY id;
+-- @id own-263
+SELECT id, amount * amount FROM public.orders WHERE id <= 5 ORDER BY id;
+-- @id own-264
+SELECT count(*) FROM public.orders WHERE amount * 2 > 100;
+-- @id own-265
+SELECT count(*) FROM public.orders WHERE 1 - amount < 0;
+-- @id own-266
+SELECT status, sum(amount * (1 + 0.1)) FROM public.orders GROUP BY status ORDER BY 1;
+-- @id own-267
+SELECT sum(amount * (2 - amount)) FROM public.orders;
+-- @id own-268
+SELECT sum(amount + customer_id) FROM public.orders;
+-- @id own-269
+SELECT sum(amount * 2) + 1 FROM public.orders;
+-- @id own-270
+SELECT sum(2 * amount) FROM public.orders;
+-- @id own-271
+SELECT sum(amount * 10000000000) FROM public.orders;
+-- @id own-272
+SELECT sum(amount * 9999999999999999) FROM public.orders;
+-- @id own-273
+SELECT sum(amount * 2.00000000000000000000) FROM public.orders;
+-- @id own-274
+SELECT sum(amount * 0) FROM public.orders;
+-- @id own-275
+SELECT sum(amount * -1) FROM public.orders;
+-- @id own-276
+SELECT sum(-amount) FROM public.orders;
+-- @id own-277
+SELECT sum(amount / 2) FROM public.orders;
+-- @id own-278
+SELECT sum(amount * 2)::float8 FROM public.orders;
+-- @id own-279
+SELECT sum(amount * 1.5) FROM public.orders WHERE amount > 500;
+-- @id own-280
+SELECT id, n * 2, n + 1, n - 1, 1 - n, 2 * n FROM t_num WHERE id < 60 ORDER BY id;
+-- @id own-281
+SELECT id, n * n, n * n0, n0 * 2 FROM t_num WHERE id < 60 ORDER BY id;
+-- @id own-282
+SELECT sum(n * (1 - 0.05)), sum(n + n0), sum(1 - n) FROM t_num;
+-- @id own-283
+SELECT count(*) FROM t_num WHERE n * 2 > 10 AND 1 - n < 0;
+-- @id own-284
+SELECT sum(n * i), sum(n * bi) FROM t_num;
+-- @id own-285
+SELECT id, n * 1000000000000.00, n * 9999999999999999 FROM t_num WHERE id < 40 ORDER BY id;
