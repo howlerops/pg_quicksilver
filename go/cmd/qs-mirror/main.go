@@ -1162,7 +1162,16 @@ func pump(
 				}
 			} else {
 				warnedStuck = false
-				h.RecordCaughtUp()
+				// Caught up, as far as this process can see: what has been applied
+				// and what the stream has said it has decoded (IdleLSN is valid
+				// here: nothing is pending, so nothing it could be below is unapplied).
+				// Dated against the head read now. This replaces RecordCaughtUp, which
+				// read a mirror as stale whenever a commit had arrived since the last
+				// empty poll, and as fresh from process start.
+				var headLSN string
+				_ = conn.QueryRow(ctx, "SELECT pg_current_wal_lsn()::text").Scan(&headLSN)
+				done := max(appliedThrough, st.IdleLSN())
+				h.RecordProgress(done, changestream.ParseLSN(headLSN), time.Now())
 			}
 			// Maintenance runs on idle ticks too. It used to run only below, on
 			// a tick that had applied something, which got the timing exactly
@@ -1276,6 +1285,10 @@ func pump(
 		if at := changestream.ParseLSN(last.NextLSN); at > appliedThrough {
 			appliedThrough = at
 		}
+		// The reporter's position moves with every prefix applied, not only when
+		// nothing is pending (extLink.applyThrough): a table none of whose
+		// changes lie below it is current as of it.
+		ext.applyThrough(appliedThrough)
 		// Tell the reporter NOW that everything handed out is applied, rather
 		// than at the end of the tick: what follows is bookkeeping and
 		// maintenance (a delta merge alone was measured at 250-340 ms on this
@@ -1305,6 +1318,9 @@ func pump(
 			backlog += t.CompactionBacklog()
 		}
 		h.RecordApply(last.CommitLSN, headLSN, backlog)
+		// Everything through appliedThrough is applied, and the head was read
+		// after it: the lag is dated against that (health/progress.go).
+		h.RecordProgress(appliedThrough, changestream.ParseLSN(headLSN), time.Now())
 
 		if cut >= 0 {
 			// An unsupported change halts its table inside evolve and is not

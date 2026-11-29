@@ -50,6 +50,7 @@ func TestReadinessWithAHaltedTable(t *testing.T) {
 		t.Errorf("the reason does not say what to do: %s", why)
 	}
 	h.RecordBootstrapped()
+	h.RecordProgress(1, 1, time.Now())
 	if ok, _ := h.Ready(); ok {
 		t.Fatal("ready with a halted table and the switch off")
 	}

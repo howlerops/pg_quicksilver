@@ -465,13 +465,23 @@ func (e *extLink) attachStream(st *changestream.Streaming) {
 // position is a WAL position P such that every transaction committing below
 // P is in the mirror's manifests, or zero when there is none to vouch for.
 //
-// It is the later of the stream's idle position (changestream.IdleLSN: the
-// walsender has decoded up to P and nothing for this publication below P is
-// still in flight) and the end of the last transaction the pump applied
-// (pumpIdle), taken while the pump holds nothing unapplied. The pump says so
-// with idleOK, and gen moves whenever it is about to take more from the
-// stream; both are read before AND after, so a tick that came and went in
-// between is noticed.
+// It is the later of two positions, each valid on its own terms:
+//
+//   - applied: the end of the last transaction of a prefix of the stream that
+//     the pump has applied (applyThrough). The stream is ordered by commit, so
+//     every transaction committing below it is applied too, and none of the
+//     transactions still to come commits below it. A table none of whose
+//     changes lie below P is current as of P however old its own last commit
+//     is. This is what keeps a static table's report moving while the primary
+//     writes to other tables; before, it moved only at the instants the pump
+//     happened to hold nothing unapplied, so it sat at its last such instant.
+//   - the stream's idle position (changestream.IdleLSN: the walsender has
+//     decoded up to P and nothing for this publication below P is still in
+//     flight). It says something only while the pump holds nothing unapplied:
+//     a transaction handed out and not yet applied commits below P. The pump
+//     says so with idleOK, and gen moves whenever it is about to take more from
+//     the stream; both are read before AND after, so a tick that came and went
+//     in between is noticed.
 //
 // This is what lets a mirror be reported as current while the primary writes
 // WAL that is not for its tables. Nothing is persisted for it (the manifest's
@@ -479,18 +489,37 @@ func (e *extLink) attachStream(st *changestream.Streaming) {
 // report lives in the local server's shared memory and needs no durability.
 func (e *extLink) position() uint64 {
 	st := e.stream.Load()
-	if st == nil || !e.idleOK.Load() {
+	if st == nil {
 		return 0
+	}
+	p := e.applied.Load()
+	if !e.idleOK.Load() {
+		return p
 	}
 	g := e.gen.Load()
-	p := st.IdleLSN()
-	if a := e.applied.Load(); a > p {
-		p = a
-	}
-	if !e.idleOK.Load() || e.gen.Load() != g || e.stream.Load() != st {
-		return 0
+	idle := st.IdleLSN()
+	if e.idleOK.Load() && e.gen.Load() == g && e.stream.Load() == st && idle > p {
+		p = idle
 	}
 	return p
+}
+
+// applyThrough records that the pump has applied every transaction of this
+// stream that commits below through: through is the end LSN of the last one of
+// a prefix the pump has applied to every table, in stream order. It is called
+// after each apply, whether or not anything is still pending behind it: the
+// stream is ordered by commit (see position), so a prefix of it is applied
+// whatever comes after. Monotonic: a later call never moves it back.
+func (e *extLink) applyThrough(through uint64) {
+	if e == nil {
+		return
+	}
+	for {
+		cur := e.applied.Load()
+		if through <= cur || e.applied.CompareAndSwap(cur, through) {
+			return
+		}
+	}
 }
 
 // lsns is what to report now, per table: how far a reader of the lake table

@@ -12,6 +12,7 @@ import (
 func TestReplayHoldNamesBothPositionsWhenLagPassesTheSLO(t *testing.T) {
 	h := New(time.Millisecond)
 	h.RecordBootstrapped()
+	h.RecordProgress(0x40, 0x40, time.Now()) // caught up at the moment of the hold
 	h.RecordReplayHold("0/40", "0/50", 3)
 	time.Sleep(10 * time.Millisecond)
 
@@ -30,6 +31,7 @@ func TestReplayHoldNamesBothPositionsWhenLagPassesTheSLO(t *testing.T) {
 func TestReplayHoldIsSaidWhileWithinTheSLO(t *testing.T) {
 	h := New(time.Hour)
 	h.RecordBootstrapped()
+	h.RecordProgress(0x40, 0x40, time.Now())
 	h.RecordReplayHold("0/40", "0/50", 1)
 	ok, why := h.Ready()
 	if !ok || !strings.Contains(why, "waiting for local replay") {

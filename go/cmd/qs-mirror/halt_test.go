@@ -135,6 +135,9 @@ func TestANaNHaltsOneTableAndTheOtherApplies(t *testing.T) {
 	if mirror.HaltedOnDisk(root, "public", "b") != "" || rebuildRequested(tables["public.b"].Dir) {
 		t.Error("after a rebuild the halt or the request is still there")
 	}
+	// The pump has looked at the source since (it records its position every
+	// tick); readiness needs that observation (health.RecordProgress).
+	h.RecordProgress(1, 1, time.Now())
 	if ok, why := h.Ready(); !ok {
 		t.Errorf("not ready after the rebuild: %s", why)
 	}
