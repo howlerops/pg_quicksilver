@@ -203,11 +203,27 @@ func envFloat0(key string, def float64) float64 {
 type wakeCounts struct {
 	n     [3]atomic.Int64
 	paced atomic.Int64 // stream wake-ups the pacer held back
+	// pending is how many row-changes the pump holds, received and not yet
+	// applied, at the last tick; peak is the most any tick held. They are the
+	// queue the QS_MAX_PENDING_CHANGES bound is about, which is otherwise
+	// invisible from outside the process.
+	pending, peak atomic.Int64
 }
 
 var pumpWakes wakeCounts
 
 func (w *wakeCounts) note(r wakeReason) { w.n[r].Add(1) }
+
+// notePending records the pump's queue depth at a tick.
+func (w *wakeCounts) notePending(n int) {
+	w.pending.Store(int64(n))
+	for {
+		p := w.peak.Load()
+		if int64(n) <= p || w.peak.CompareAndSwap(p, int64(n)) {
+			return
+		}
+	}
+}
 
 func (w *wakeCounts) Metrics() string {
 	var b strings.Builder
@@ -219,5 +235,11 @@ func (w *wakeCounts) Metrics() string {
 	b.WriteString("# HELP quicksilver_pump_paced_total Stream wake-ups held back by the apply pacer (QS_APPLY_MAX_RATE).\n")
 	b.WriteString("# TYPE quicksilver_pump_paced_total counter\n")
 	fmt.Fprintf(&b, "quicksilver_pump_paced_total %d\n", w.paced.Load())
+	b.WriteString("# HELP quicksilver_pending_changes Row-changes the apply loop holds, received and not yet applied, at its last tick.\n")
+	b.WriteString("# TYPE quicksilver_pending_changes gauge\n")
+	fmt.Fprintf(&b, "quicksilver_pending_changes %d\n", w.pending.Load())
+	b.WriteString("# HELP quicksilver_pending_changes_peak The most quicksilver_pending_changes has been since start.\n")
+	b.WriteString("# TYPE quicksilver_pending_changes_peak gauge\n")
+	fmt.Fprintf(&b, "quicksilver_pending_changes_peak %d\n", w.peak.Load())
 	return b.String()
 }

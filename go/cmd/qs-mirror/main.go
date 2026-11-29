@@ -987,6 +987,14 @@ func pump(
 			}
 		}
 		tt.done("read_stream")
+		// The depth the tick is about to hold: what it carried plus what it
+		// just took. Recorded after the read, so the gauge is the queue and
+		// not only the carry-over.
+		depth := 0
+		for _, t := range pending {
+			depth += t.Len()
+		}
+		pumpWakes.notePending(depth)
 
 		// THE REPLAY GATE (replaygate.go). Only the prefix whose commits the
 		// standby has replayed may be applied. Everything else stays in pending,

@@ -96,9 +96,9 @@ func TestDefaultTickChangesFromLimit(t *testing.T) {
 	}{
 		{"no limit keeps the old default", 0, 250_000},
 		{"tiny limit clamps to the floor", 16 * mi, 5_000},
-		{"256Mi gives about 22,000", 256 * mi, 256 * mi / 12_000},
-		{"1Gi", 1024 * mi, 1024 * mi / 12_000},
-		{"3 GiB reaches the old default", 3 << 30, 250_000},
+		{"256Mi", 256 * mi, 256 * mi / 2 / (queuedTicks * bytesPerQueuedChange)},
+		{"1Gi", 1024 * mi, 1024 * mi / 2 / (queuedTicks * bytesPerQueuedChange)},
+		{"the plugin's GOMEMLIMIT for 1Gi", 858993456, 858993456 / 2 / (queuedTicks * bytesPerQueuedChange)},
 		{"a large limit stays at the old default", 64 << 30, 250_000},
 	}
 	for _, c := range cases {
@@ -108,8 +108,26 @@ func TestDefaultTickChangesFromLimit(t *testing.T) {
 			}
 		})
 	}
-	if got := defaultTickChanges(256 * mi); got < 20_000 || got > 24_000 {
-		t.Errorf("256Mi should give about 22,000, got %d", got)
+	if got := defaultTickChanges(256 * mi); got < 8_000 || got > 11_000 {
+		t.Errorf("256Mi should give about 9,600, got %d", got)
+	}
+}
+
+// The queue is bounded by counts, and the counts are derived from the limit.
+// So the worst case in MEMORY is the worst case in changes times what a change
+// costs, and that must fit in the limit with room for the rest of the process.
+// Checked at every limit the sidecar is likely to see, not only the two above.
+func TestWorstCaseQueueFitsHalfTheLimit(t *testing.T) {
+	for _, limit := range []int64{256 * mi, 512 * mi, 858993456, 1024 * mi, 2048 * mi, 3 << 30, 4 << 30} {
+		tick := defaultTickChanges(limit)
+		if tick == minDefaultTick {
+			continue // the floor is a liveness minimum, not a size the rule chose
+		}
+		worst := queuedTicks * tick * bytesPerQueuedChange
+		if worst > limit/2 {
+			t.Errorf("limit %d: %d changes queued at %d bytes each is %d bytes, over half the limit",
+				limit, queuedTicks*tick, bytesPerQueuedChange, worst)
+		}
 	}
 }
 
