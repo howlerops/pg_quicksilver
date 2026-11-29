@@ -510,9 +510,9 @@ WITH j AS (SELECT a.z, b.u FROM tj.a a JOIN tj.b b ON b.a_id = a.id) SELECT z, s
 (3 rows)
 
 :last
- side |             reason             
-------+--------------------------------
- heap | construct not on the allowlist
+  side  | reason 
+--------+--------
+ mirror | routed
 (1 row)
 
 SET quicksilver.route = heap;
