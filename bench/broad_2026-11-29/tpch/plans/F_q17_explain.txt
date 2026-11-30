@@ -1,0 +1,19 @@
+Aggregate  (cost=2169051.60..2169051.61 rows=1 width=32)
+  ->  Hash Join  (cost=6401.51..2169046.37 rows=2090 width=8)
+        Hash Cond: (lineitem.l_partkey = part.p_partkey)
+        Join Filter: (lineitem.l_quantity < (SubPlan 1))
+        ->  Seq Scan on lineitem  (cost=0.00..181538.65 rows=5998865 width=17)
+        ->  Hash  (cost=6398.90..6398.90 rows=209 width=4)
+              ->  Gather  (cost=1000.00..6398.90 rows=209 width=4)
+                    Workers Planned: 2
+                    ->  Parallel Seq Scan on part  (cost=0.00..5378.00 rows=87 width=4)
+                          Filter: ((p_brand = 'Brand#23'::bpchar) AND (p_container = 'MED BOX'::bpchar))
+        SubPlan 1
+          ->  Aggregate  (cost=196535.89..196535.91 rows=1 width=32)
+                ->  Seq Scan on lineitem lineitem_1  (cost=0.00..196535.81 rows=31 width=5)
+                      Filter: (l_partkey = part.p_partkey)
+JIT:
+  Functions: 24
+  Options: Inlining true, Optimization true, Expressions true, Deforming true
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: operator pg_catalog./(numeric,numeric) and 3 more

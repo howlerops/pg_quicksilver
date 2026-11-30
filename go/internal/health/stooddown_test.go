@@ -14,6 +14,7 @@ func TestStoodDownReportsTruthfully(t *testing.T) {
 	h := New(time.Minute)
 	h.RecordBootstrapped()
 	h.RecordApply("0/C73CBF0", "0/CB173F8", 3)
+	h.RecordProgress(0xCB173F8, 0xCB173F8, time.Now()) // caught up with the head
 
 	ok, why := h.Ready()
 	if !ok || !strings.HasPrefix(why, "lag ") {

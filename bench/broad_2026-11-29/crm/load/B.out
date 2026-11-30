@@ -1,0 +1,153 @@
+pgbench (17.12 (Ubuntu 17.12-1.pgdg24.04+1))
+progress: 10.0 s, 2019.6 tps, lat 13.166 ms stddev 32.361, 0 failed, lag 9.677 ms
+progress: 20.0 s, 2017.9 tps, lat 3.635 ms stddev 4.500, 0 failed, lag 0.820 ms
+progress: 30.0 s, 1992.6 tps, lat 9.796 ms stddev 27.323, 0 failed, lag 6.443 ms
+progress: 40.0 s, 1998.7 tps, lat 14.823 ms stddev 20.317, 0 failed, lag 9.265 ms
+progress: 50.0 s, 1992.6 tps, lat 21.904 ms stddev 33.346, 0 failed, lag 15.974 ms
+progress: 60.0 s, 1992.9 tps, lat 11.806 ms stddev 12.910, 0 failed, lag 6.341 ms
+progress: 70.0 s, 1986.1 tps, lat 13.768 ms stddev 25.402, 0 failed, lag 9.086 ms
+progress: 80.0 s, 2012.7 tps, lat 13.221 ms stddev 23.854, 0 failed, lag 8.237 ms
+progress: 90.0 s, 1986.0 tps, lat 15.744 ms stddev 20.062, 0 failed, lag 9.935 ms
+progress: 100.0 s, 1999.7 tps, lat 52.841 ms stddev 69.828, 0 failed, lag 46.271 ms
+progress: 110.0 s, 2012.9 tps, lat 16.083 ms stddev 23.134, 0 failed, lag 10.848 ms
+progress: 120.0 s, 2011.5 tps, lat 12.516 ms stddev 24.361, 0 failed, lag 7.909 ms
+progress: 130.0 s, 1999.1 tps, lat 126.480 ms stddev 121.730, 0 failed, lag 119.338 ms
+progress: 140.0 s, 2047.6 tps, lat 26.399 ms stddev 32.115, 0 failed, lag 20.130 ms
+progress: 150.0 s, 2015.9 tps, lat 87.157 ms stddev 109.891, 0 failed, lag 80.426 ms
+progress: 160.0 s, 1896.5 tps, lat 232.336 ms stddev 316.609, 0 failed, lag 225.133 ms
+progress: 170.0 s, 2083.7 tps, lat 122.123 ms stddev 204.134, 0 failed, lag 117.025 ms
+progress: 180.0 s, 2014.3 tps, lat 19.211 ms stddev 24.730, 0 failed, lag 13.334 ms
+progress: 190.0 s, 1997.6 tps, lat 24.168 ms stddev 32.489, 0 failed, lag 18.103 ms
+progress: 200.0 s, 2014.9 tps, lat 40.826 ms stddev 50.549, 0 failed, lag 34.372 ms
+progress: 210.0 s, 1992.8 tps, lat 16.335 ms stddev 23.299, 0 failed, lag 10.789 ms
+progress: 220.0 s, 1977.5 tps, lat 8.890 ms stddev 11.062, 0 failed, lag 4.178 ms
+progress: 230.0 s, 1983.7 tps, lat 28.272 ms stddev 53.766, 0 failed, lag 23.072 ms
+progress: 240.0 s, 2008.4 tps, lat 33.415 ms stddev 38.765, 0 failed, lag 26.810 ms
+progress: 250.0 s, 2017.1 tps, lat 27.867 ms stddev 28.956, 0 failed, lag 21.159 ms
+progress: 260.0 s, 2016.1 tps, lat 117.981 ms stddev 147.230, 0 failed, lag 110.982 ms
+progress: 270.0 s, 1993.9 tps, lat 19.077 ms stddev 21.919, 0 failed, lag 13.049 ms
+progress: 280.0 s, 1993.0 tps, lat 13.714 ms stddev 26.199, 0 failed, lag 9.015 ms
+progress: 290.0 s, 1983.4 tps, lat 28.152 ms stddev 41.043, 0 failed, lag 22.321 ms
+progress: 300.0 s, 1994.6 tps, lat 64.121 ms stddev 117.664, 0 failed, lag 58.074 ms
+progress: 310.0 s, 1992.6 tps, lat 142.811 ms stddev 162.227, 0 failed, lag 135.819 ms
+progress: 320.0 s, 1983.5 tps, lat 42.787 ms stddev 58.212, 0 failed, lag 36.212 ms
+progress: 330.0 s, 1993.7 tps, lat 12.893 ms stddev 23.774, 0 failed, lag 8.331 ms
+progress: 340.0 s, 1989.5 tps, lat 9.360 ms stddev 15.440, 0 failed, lag 5.078 ms
+progress: 350.0 s, 2020.3 tps, lat 10.682 ms stddev 13.322, 0 failed, lag 5.547 ms
+progress: 360.0 s, 2005.7 tps, lat 8.649 ms stddev 11.679, 0 failed, lag 4.314 ms
+progress: 370.0 s, 1998.1 tps, lat 4.729 ms stddev 6.021, 0 failed, lag 1.383 ms
+progress: 380.0 s, 1989.5 tps, lat 4.441 ms stddev 5.869, 0 failed, lag 1.296 ms
+progress: 390.0 s, 1992.6 tps, lat 4.430 ms stddev 5.898, 0 failed, lag 1.307 ms
+progress: 400.0 s, 1993.0 tps, lat 4.182 ms stddev 6.193, 0 failed, lag 1.271 ms
+progress: 410.0 s, 1985.6 tps, lat 27.001 ms stddev 76.551, 0 failed, lag 23.365 ms
+progress: 420.0 s, 1996.3 tps, lat 5.684 ms stddev 8.875, 0 failed, lag 2.268 ms
+progress: 430.0 s, 2025.1 tps, lat 4.026 ms stddev 5.207, 0 failed, lag 1.020 ms
+progress: 440.0 s, 2001.3 tps, lat 4.623 ms stddev 7.323, 0 failed, lag 1.593 ms
+progress: 450.0 s, 1999.1 tps, lat 4.550 ms stddev 6.447, 0 failed, lag 1.453 ms
+progress: 460.0 s, 1966.5 tps, lat 4.073 ms stddev 5.732, 0 failed, lag 1.196 ms
+progress: 470.0 s, 2020.9 tps, lat 57.132 ms stddev 151.747, 0 failed, lag 53.641 ms
+progress: 480.0 s, 1990.2 tps, lat 4.202 ms stddev 5.627, 0 failed, lag 1.230 ms
+progress: 490.0 s, 2014.7 tps, lat 4.747 ms stddev 7.463, 0 failed, lag 1.705 ms
+progress: 500.0 s, 2000.6 tps, lat 4.594 ms stddev 6.640, 0 failed, lag 1.483 ms
+progress: 510.0 s, 1992.8 tps, lat 8.102 ms stddev 18.653, 0 failed, lag 4.708 ms
+progress: 520.0 s, 1979.3 tps, lat 3.960 ms stddev 5.804, 0 failed, lag 1.132 ms
+progress: 530.0 s, 2009.9 tps, lat 4.285 ms stddev 5.583, 0 failed, lag 1.212 ms
+progress: 540.0 s, 2002.1 tps, lat 4.071 ms stddev 6.010, 0 failed, lag 1.242 ms
+progress: 550.0 s, 2001.3 tps, lat 5.627 ms stddev 7.876, 0 failed, lag 2.126 ms
+progress: 560.0 s, 2016.2 tps, lat 4.620 ms stddev 6.689, 0 failed, lag 1.524 ms
+progress: 570.0 s, 1996.7 tps, lat 14.853 ms stddev 32.761, 0 failed, lag 11.228 ms
+progress: 580.0 s, 2007.9 tps, lat 5.503 ms stddev 11.397, 0 failed, lag 2.452 ms
+progress: 590.0 s, 2018.3 tps, lat 6.125 ms stddev 13.509, 0 failed, lag 3.076 ms
+progress: 600.0 s, 1978.3 tps, lat 30.771 ms stddev 85.529, 0 failed, lag 27.046 ms
+progress: 610.0 s, 1997.7 tps, lat 22.490 ms stddev 54.398, 0 failed, lag 18.833 ms
+progress: 620.0 s, 1970.8 tps, lat 5.156 ms stddev 8.272, 0 failed, lag 1.922 ms
+progress: 630.0 s, 2013.9 tps, lat 5.150 ms stddev 10.360, 0 failed, lag 2.099 ms
+progress: 640.0 s, 1988.6 tps, lat 4.397 ms stddev 8.186, 0 failed, lag 1.600 ms
+progress: 650.0 s, 2018.2 tps, lat 5.022 ms stddev 9.361, 0 failed, lag 1.967 ms
+progress: 660.0 s, 1970.4 tps, lat 6.052 ms stddev 14.250, 0 failed, lag 2.943 ms
+progress: 670.0 s, 1991.6 tps, lat 5.050 ms stddev 7.818, 0 failed, lag 1.774 ms
+progress: 680.0 s, 2007.3 tps, lat 4.335 ms stddev 6.160, 0 failed, lag 1.310 ms
+progress: 690.0 s, 2029.9 tps, lat 20.539 ms stddev 36.354, 0 failed, lag 15.819 ms
+progress: 700.0 s, 2003.3 tps, lat 29.847 ms stddev 79.156, 0 failed, lag 26.169 ms
+progress: 710.0 s, 1970.2 tps, lat 6.960 ms stddev 18.006, 0 failed, lag 3.835 ms
+progress: 720.0 s, 2003.7 tps, lat 5.233 ms stddev 8.548, 0 failed, lag 2.088 ms
+transaction type: multiple scripts
+scaling factor: 1
+query mode: prepared
+number of clients: 16
+number of threads: 4
+maximum number of tries: 1
+duration: 720 s
+number of transactions actually processed: 1439821
+number of failed transactions: 0 (0.000%)
+number of serialization failures: 0 (0.000%)
+number of deadlock failures: 0 (0.000%)
+latency average = 25.060 ms
+latency stddev = 75.796 ms
+rate limit schedule lag: avg 20.674 (max 966.454) ms
+initial connection time = 25.778 ms
+tps = 1999.657102 (without initial connection time)
+SQL script 1: /var/lib/postgresql/crm/pgbench/r_point_account.sql
+ - weight: 28 (targets 28.0% of total)
+ - 402782 transactions (28.0% of total, tps = 559.393068)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 26.802 ms
+ - latency stddev = 75.634 ms
+SQL script 2: /var/lib/postgresql/crm/pgbench/r_my_tasks.sql
+ - weight: 27 (targets 27.0% of total)
+ - 389416 transactions (27.0% of total, tps = 540.830055)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 21.490 ms
+ - latency stddev = 75.162 ms
+SQL script 3: /var/lib/postgresql/crm/pgbench/w_update_opportunity.sql
+ - weight: 12 (targets 12.0% of total)
+ - 172788 transactions (12.0% of total, tps = 239.972018)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 25.210 ms
+ - latency stddev = 76.364 ms
+SQL script 4: /var/lib/postgresql/crm/pgbench/w_log_activity.sql
+ - weight: 14 (targets 14.0% of total)
+ - 200959 transactions (14.0% of total, tps = 279.096562)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 27.817 ms
+ - latency stddev = 76.740 ms
+SQL script 5: /var/lib/postgresql/crm/pgbench/w_update_contact.sql
+ - weight: 8 (targets 8.0% of total)
+ - 114650 transactions (8.0% of total, tps = 159.228603)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 25.716 ms
+ - latency stddev = 75.751 ms
+SQL script 6: /var/lib/postgresql/crm/pgbench/w_complete_task.sql
+ - weight: 7 (targets 7.0% of total)
+ - 101472 transactions (7.0% of total, tps = 140.926688)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 25.688 ms
+ - latency stddev = 76.427 ms
+SQL script 7: /var/lib/postgresql/crm/pgbench/w_create_contact.sql
+ - weight: 3 (targets 3.0% of total)
+ - 43203 transactions (3.0% of total, tps = 60.001338)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 25.128 ms
+ - latency stddev = 74.303 ms
+SQL script 8: /var/lib/postgresql/crm/pgbench/w_delete_activity.sql
+ - weight: 1 (targets 1.0% of total)
+ - 14526 transactions (1.0% of total, tps = 20.174049)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 22.841 ms
+ - latency stddev = 73.840 ms

@@ -1,0 +1,142 @@
+{
+ "i_defaults": {
+  "n": 45,
+  "pct_mirror": 0.0,
+  "median_ms_mirror": null,
+  "median_ms_heap": 375.94,
+  "median_ms_all": 375.94,
+  "errors": 0,
+  "top_reasons": [
+   [
+    "heap",
+    "construct not on the allowlist",
+    40
+   ],
+   [
+    "heap",
+    "mirror is not fresh enough",
+    5
+   ]
+  ]
+ },
+ "ii_max_lag_1MB": {
+  "n": 45,
+  "pct_mirror": 0.0,
+  "median_ms_mirror": null,
+  "median_ms_heap": 372.66,
+  "median_ms_all": 372.66,
+  "errors": 0,
+  "top_reasons": [
+   [
+    "heap",
+    "construct not on the allowlist",
+    40
+   ],
+   [
+    "heap",
+    "mirror is not fresh enough",
+    5
+   ]
+  ]
+ },
+ "iii_max_lag_16MB": {
+  "n": 45,
+  "pct_mirror": 0.0,
+  "median_ms_mirror": null,
+  "median_ms_heap": 416.87,
+  "median_ms_all": 416.87,
+  "errors": 0,
+  "top_reasons": [
+   [
+    "heap",
+    "construct not on the allowlist",
+    40
+   ],
+   [
+    "heap",
+    "mirror is not fresh enough",
+    5
+   ]
+  ]
+ },
+ "iv_max_lag_256MB": {
+  "n": 45,
+  "pct_mirror": 0.0,
+  "median_ms_mirror": null,
+  "median_ms_heap": 466.93,
+  "median_ms_all": 466.93,
+  "errors": 0,
+  "top_reasons": [
+   [
+    "heap",
+    "construct not on the allowlist",
+    40
+   ],
+   [
+    "heap",
+    "mirror is not fresh enough",
+    5
+   ]
+  ]
+ },
+ "v_defaults_wait_500ms": {
+  "n": 45,
+  "pct_mirror": 0.0,
+  "median_ms_mirror": null,
+  "median_ms_heap": 683.45,
+  "median_ms_all": 683.45,
+  "errors": 0,
+  "top_reasons": [
+   [
+    "heap",
+    "construct not on the allowlist",
+    40
+   ],
+   [
+    "heap",
+    "mirror is not fresh enough",
+    5
+   ]
+  ]
+ },
+ "vi_max_lag_16MB_wait_500ms": {
+  "n": 45,
+  "pct_mirror": 4.4,
+  "median_ms_mirror": 673.065,
+  "median_ms_heap": 684.17,
+  "median_ms_all": 684.17,
+  "errors": 0,
+  "top_reasons": [
+   [
+    "heap",
+    "construct not on the allowlist",
+    40
+   ],
+   [
+    "heap",
+    "mirror is not fresh enough",
+    3
+   ],
+   [
+    "mirror",
+    "routed",
+    2
+   ]
+  ]
+ },
+ "heap_under_load": {
+  "n": 27,
+  "pct_mirror": 0.0,
+  "median_ms_mirror": null,
+  "median_ms_heap": 332.64,
+  "median_ms_all": 332.64,
+  "errors": 0,
+  "top_reasons": [
+   [
+    "heap",
+    "quicksilver.route = heap",
+    27
+   ]
+  ]
+ }
+}

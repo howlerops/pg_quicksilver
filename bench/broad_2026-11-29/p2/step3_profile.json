@@ -1,0 +1,181 @@
+{
+    "io": {
+        "total_bytes_read": 87534730,
+        "total_bytes_written": 0,
+        "total_read_operations": 316,
+        "total_read_time": 0.014086,
+        "total_write_operations": 0,
+        "total_write_time": 0.0
+    },
+    "operator": [
+        {
+            "extra_info": {},
+            "intermediate_rows": 0,
+            "intermediate_size_bytes": 0,
+            "name": "RESULT_COLLECTOR",
+            "timing": 0.000042601999999999996,
+            "type": "RESULT_COLLECTOR",
+            "children": [
+                {
+                    "extra_info": {
+                        "Groups": "#0",
+                        "Aggregates": [
+                            "sum(#1)",
+                            "count_star()"
+                        ],
+                        "Estimated Cardinality": "5000000"
+                    },
+                    "intermediate_rows": 25,
+                    "intermediate_size_bytes": 800,
+                    "name": "HASH_GROUP_BY",
+                    "timing": 0.06600665400000003,
+                    "type": "HASH_GROUP_BY",
+                    "children": [
+                        {
+                            "extra_info": {
+                                "Projections": [
+                                    "date_trunc('month', created_at)",
+                                    "amount"
+                                ],
+                                "Estimated Cardinality": "10000000"
+                            },
+                            "intermediate_rows": 10000000,
+                            "intermediate_size_bytes": 160000000,
+                            "name": "PROJECTION",
+                            "timing": 1.1077109050000002,
+                            "type": "PROJECTION",
+                            "children": [
+                                {
+                                    "extra_info": {
+                                        "Join Type": "INNER",
+                                        "Conditions": "__qs_d_customer_id = __qs_d_id",
+                                        "Estimated Cardinality": "10000000"
+                                    },
+                                    "intermediate_rows": 10000000,
+                                    "intermediate_size_bytes": 240000000,
+                                    "name": "HASH_JOIN",
+                                    "timing": 0.023209409999999982,
+                                    "type": "HASH_JOIN",
+                                    "children": [
+                                        {
+                                            "extra_info": {
+                                                "Table": "lake.public.orders",
+                                                "Projections": [
+                                                    "amount",
+                                                    "created_at",
+                                                    "__qs_d_customer_id"
+                                                ],
+                                                "Dynamic Filters": "optional: __qs_d_customer_id IN PRF(__qs_d_id)",
+                                                "Estimated Cardinality": "10000000",
+                                                "Total Files Read": "1",
+                                                "Filename(s)": "/var/lib/postgresql/prof/mirror/_ducklake/data/public/orders/base-000001-0.parquet"
+                                            },
+                                            "intermediate_rows": 10000000,
+                                            "intermediate_size_bytes": 240000000,
+                                            "name": "DUCKLAKE_SCAN",
+                                            "row_groups_scanned": 0,
+                                            "rows_scanned": 10000000,
+                                            "timing": 0.11955539399999997,
+                                            "total_row_groups_to_scan": 0,
+                                            "type": "TABLE_SCAN"
+                                        },
+                                        {
+                                            "extra_info": {
+                                                "Table": "lake.public.customers",
+                                                "Projections": "__qs_d_id",
+                                                "Estimated Cardinality": "500000",
+                                                "Total Files Read": "1",
+                                                "Filename(s)": "/var/lib/postgresql/prof/mirror/_ducklake/data/public/customers/base-000001-2.parquet"
+                                            },
+                                            "intermediate_rows": 500000,
+                                            "intermediate_size_bytes": 4000000,
+                                            "name": "DUCKLAKE_SCAN",
+                                            "row_groups_scanned": 0,
+                                            "rows_scanned": 500000,
+                                            "timing": 0.004266189,
+                                            "total_row_groups_to_scan": 0,
+                                            "type": "TABLE_SCAN"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "optimizer": {
+        "aggregate_function_rewriter": 0.00000767,
+        "aggregate_reuse": 0.000005313,
+        "build_side_probe_side": 0.000007793,
+        "column_lifetime": 0.000007694,
+        "common_aggregate": 0.000001912,
+        "common_subexpressions": 0.000006929,
+        "common_subplan": 0.000050397,
+        "cte_filter_pusher": 0.000001453,
+        "cte_inlining": 9.87e-7,
+        "deliminator": 0.000001317,
+        "duplicate_groups": 0.000004872,
+        "empty_result_pullup": 7.08e-7,
+        "expression_rewriter": 0.000036087,
+        "filter_pullup": 0.000002245,
+        "filter_pushdown": 0.000031586,
+        "grouping_sets": 0.000001195,
+        "in_clause": 0.000001246,
+        "join_elimination": 0.000008506,
+        "join_filter_pushdown": 0.000034943,
+        "join_order": 0.000239047,
+        "late_materialization": 0.000001356,
+        "limit_pushdown": 6.85e-7,
+        "outer_join_simplification": 0.000006127,
+        "partial_aggregate_pushdown": 0.000006512,
+        "partitioned_execution": 0.000001086,
+        "projection_placement": 0.000004114,
+        "projection_pullup": 0.000021742,
+        "redundant_order_keys": 0.000003057,
+        "regex_range": 0.000001151,
+        "reorder_filter": 0.000001367,
+        "row_group_pruner": 4.51e-7,
+        "row_number_rewriter": 0.000001186,
+        "sampling_pushdown": 6.38e-7,
+        "scalar_fn_pushdown": 0.000002312,
+        "self_join_aggregate": 0.000002482,
+        "statistics_propagation": 0.000066617,
+        "top_n": 7.03e-7,
+        "top_n_window_elimination": 0.000003971,
+        "total_time": 0.000675758,
+        "type_pushdown": 0.000004027,
+        "unnest_rewriter": 0.000001547,
+        "unused_columns": 0.000021649,
+        "window_self_join": 0.000001212
+    },
+    "physical_planner": {
+        "column_binding": 0.000006142,
+        "create_plan": 0.000025592,
+        "resolve_types": 4.69e-7,
+        "total_time": 0.000037791
+    },
+    "planner": {
+        "binding_time": 0.003369975,
+        "total_time": 0.0035067
+    },
+    "query": {
+        "cpu_time": 1.3207911540000004,
+        "sql": "SELECT date_trunc('month'::text, o.created_at) AS month, sum(o.amount) AS revenue, count(*) AS orders FROM ((SELECT m.id, m.tenant_id, m.customer_id, m.status, m.amount, m.created_at, NULL::integer AS payload, m.note, m.__qs_d_customer_id FROM (SELECT (r.id)::uuid AS id, (r.tenant_id)::integer AS tenant_id, (r.customer_id)::uuid AS customer_id, (r.status)::text AS status, (r.amount)::numeric(12,2) AS amount, (r.created_at)::timestamp with time zone AS created_at, (r.payload)::text AS payload, (r.note)::text AS note, (r.__qs_d_customer_id)::bigint AS __qs_d_customer_id FROM lake.\"public\".\"orders\" r) m) o JOIN (SELECT m.id, m.tenant_id, m.name, m.email, m.created_at, m.__qs_d_id FROM (SELECT (r.id)::uuid AS id, (r.tenant_id)::integer AS tenant_id, (r.name)::text AS name, (r.email)::text AS email, (r.created_at)::timestamp with time zone AS created_at, (r.__qs_d_id)::bigint AS __qs_d_id FROM lake.\"public\".\"customers\" r) m) c ON ((c.__qs_d_id = o.__qs_d_customer_id))) GROUP BY (date_trunc('month'::text, o.created_at))",
+        "total_intermediate_rows": 30500025,
+        "total_intermediate_size_bytes": 644000800,
+        "total_row_groups_scanned": 0,
+        "total_row_groups_to_scan": 0,
+        "total_rows_scanned": 10500000,
+        "total_time": 0.360942923
+    },
+    "system": {
+        "blocked_thread_time": 0.011744,
+        "peak_buffer_memory": 39680211,
+        "peak_streaming_buffer_size": 800,
+        "peak_temp_dir_size": 0,
+        "total_bytes_spilled": 0,
+        "total_memory_allocated": 22020096
+    }
+}

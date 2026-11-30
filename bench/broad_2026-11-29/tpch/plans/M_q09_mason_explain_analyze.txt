@@ -1,0 +1,64 @@
+Mason: answered from the synced tables
+  public.orders (about 1,500,000 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  public.lineitem (about 6,001,215 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  public.partsupp (about 800,000 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  public.part (about 200,000 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  public.supplier (about 10,000 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  public.nation (about 25 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  Sent to the engine: SELECT nation AS nation, o_year AS o_year, sum(amount) AS sum_profit FROM ( SELECT n_name AS nation, CASE WHEN NOT (isfinite(o_orderdate)) THEN error('mason: extract(year …) of an infinite date or timestamp is not supported by Mason (Mason gap infinite-extract)') ELSE date_part('year', o_orderdate) END AS o_year, (CAST(l_extendedprice AS decimal(38, 2)) * (1 - l_discount)) - (CAST(ps_supplycost AS decimal(38, 2)) * CAST(l_quantity AS decimal(38, 2))) AS amount, l_extendedprice AS __mason_cell_0, l_discount AS __mason_cell_1, ps_supplycost AS __mason_cell_2, l_quantity AS __mason_cell_3 FROM __mason_visible.public.part, __mason_visible.public.supplier, __mason_visible.public.lineitem, __mason_visible.public.partsupp, __mason_visible.public.orders, __mason_visible.public.nation WHERE s_suppkey = l_suppkey AND ps_suppkey = l_suppkey AND ps_partkey = l_partkey AND p_partkey = l_partkey AND o_orderkey = l_orderkey AND s_nationkey = n_nationkey AND like_escape(p_name, '%green%', E'\\') ) AS profit GROUP BY 1, 2 ORDER BY rtrim(nation), o_year DESC
+  Computed by Mason after the engine: nothing
+  Note: an operator's thread time is the engine's, summed over the threads that ran it and the operators under it: a parallel one's exceeds the Execution Time
+Order By  (rows=504926) (actual rows=175, thread time=265.462 ms)
+  Order By: #3 ASC, o_year DESC
+  ->  Projection  (rows=504926) (actual rows=175, thread time=265.088 ms)
+        Projections: 0, 1, sum_profit, rtrim(nation)
+        ->  Hash Group By  (rows=504926) (actual rows=175, thread time=265.019 ms)
+              Groups: #0, #1
+              Aggregates: sum(#2)
+              ->  Projection  (rows=516569) (actual rows=319404, thread time=253.504 ms)
+                    Projections: nation, o_year, amount
+                    ->  Projection  (rows=516569) (actual rows=319404, thread time=253.377 ms)
+                          Projections: nation, o_year, amount
+                          ->  Hash Join  (rows=516569) (actual rows=319404, thread time=243.312 ms)
+                                Join Type: INNER
+                                Conditions: o_orderkey = l_orderkey
+                                ->  Table Scan on public.orders  (rows=1500000) (actual rows=287490, thread time=8.843 ms)
+                                      Type: Sequential Scan
+                                      Projections: o_orderkey, o_orderdate
+                                      Dynamic Filters: optional: o_orderkey IN PRF(l_orderkey)
+                                ->  Hash Join  (rows=653015) (actual rows=319404, thread time=188.012 ms)
+                                      Join Type: INNER
+                                      Conditions: l_partkey = p_partkey, l_suppkey = s_suppkey
+                                      ->  Table Scan on public.lineitem  (rows=6001215) (actual rows=6001215, thread time=49.070 ms)
+                                            Type: Sequential Scan
+                                            Projections: l_orderkey, l_partkey, l_suppkey, l_quantity, l_extendedprice, l_discount
+                                            Dynamic Filters: (optional: (l_partkey >= 3) AND optional: (l_partkey <= 199962)), (optional: (l_suppkey >= 1) AND optional: (l_suppkey <= 10000))
+                                      ->  Hash Join  (rows=87051) (actual rows=42656, thread time=29.804 ms)
+                                            Join Type: INNER
+                                            Conditions: ps_suppkey = s_suppkey
+                                            ->  Hash Join  (rows=88088) (actual rows=42656, thread time=28.268 ms)
+                                                  Join Type: INNER
+                                                  Conditions: ps_partkey = p_partkey
+                                                  ->  Table Scan on public.partsupp  (rows=800000) (actual rows=42656, thread time=5.734 ms)
+                                                        Type: Sequential Scan
+                                                        Projections: ps_partkey, ps_suppkey, ps_supplycost
+                                                        Dynamic Filters: optional: ps_partkey IN PRF(p_partkey), optional: ps_suppkey IN PRF(s_suppkey)
+                                                  ->  Projection  (rows=40000) (actual rows=10664, thread time=20.683 ms)
+                                                        Projections: #0
+                                                        ->  Filter  (rows=40000) (actual rows=10664, thread time=20.658 ms)
+                                                              Expression: like_escape(p_name, '%green%', '\')
+                                                              ->  Table Scan on public.part  (rows=200000) (actual rows=200000, thread time=7.821 ms)
+                                                                    Type: Sequential Scan
+                                                                    Projections: p_partkey, p_name
+                                            ->  Hash Join  (rows=9615) (actual rows=10000, thread time=0.492 ms)
+                                                  Join Type: INNER
+                                                  Conditions: s_nationkey = n_nationkey
+                                                  ->  Table Scan on public.supplier  (rows=10000) (actual rows=10000, thread time=0.134 ms)
+                                                        Type: Sequential Scan
+                                                        Projections: s_suppkey, s_nationkey
+                                                        Dynamic Filters: optional: s_nationkey IN PRF(n_nationkey)
+                                                  ->  Table Scan on public.nation  (rows=25) (actual rows=25, thread time=0.036 ms)
+                                                        Type: Sequential Scan
+                                                        Projections: n_nationkey, n_name
+Planning Time: 30.140 ms (Postgres's analysis 14.296, Mason's rewrite 10.630, the engine's planning 5.214)
+Execution Time: 106.332 ms (the engine 105.403, Mason's conversion and exact numerics 0.929)

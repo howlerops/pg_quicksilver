@@ -1,0 +1,23 @@
+Finalize GroupAggregate  (cost=51409.45..51505.22 rows=717 width=72)
+  Group Key: (SUBSTRING(customer.c_phone FROM 1 FOR 2))
+  InitPlan 1
+    ->  Finalize Aggregate  (cost=6245.81..6245.82 rows=1 width=32)
+          ->  Gather  (cost=6245.59..6245.80 rows=2 width=32)
+                Workers Planned: 2
+                ->  Partial Aggregate  (cost=5245.59..5245.60 rows=1 width=32)
+                      ->  Parallel Seq Scan on customer customer_1  (cost=0.00..5240.62 rows=1986 width=6)
+                            Filter: ((c_acctbal > 0.00) AND (SUBSTRING(c_phone FROM 1 FOR 2) = ANY ('{13,31,23,29,30,18,17}'::text[])))
+  ->  Gather Merge  (cost=45163.62..45240.87 rows=598 width=72)
+        Workers Planned: 2
+        ->  Partial GroupAggregate  (cost=44163.60..44171.82 rows=299 width=72)
+              Group Key: (SUBSTRING(customer.c_phone FROM 1 FOR 2))
+              ->  Sort  (cost=44163.60..44164.35 rows=299 width=38)
+                    Sort Key: (SUBSTRING(customer.c_phone FROM 1 FOR 2))
+                    ->  Parallel Hash Right Anti Join  (cost=5249.74..44151.31 rows=299 width=38)
+                          Hash Cond: (orders.o_custkey = customer.c_custkey)
+                          ->  Parallel Seq Scan on orders  (cost=0.00..33154.00 rows=625000 width=4)
+                          ->  Parallel Hash  (cost=5240.62..5240.62 rows=729 width=26)
+                                ->  Parallel Seq Scan on customer  (cost=0.00..5240.62 rows=729 width=26)
+                                      Filter: ((c_acctbal > (InitPlan 1).col1) AND (SUBSTRING(c_phone FROM 1 FOR 2) = ANY ('{13,31,23,29,30,18,17}'::text[])))
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: function pg_catalog."substring"(pg_catalog.text,integer,integer) and 4 more

@@ -1,0 +1,154 @@
+{
+ "settings": {
+  "duckdb_threads_memory_tz_version": [
+   4,
+   "4.0 GiB",
+   "UTC",
+   "v2.0.1"
+  ],
+  "pg_TimeZone": "UTC",
+  "quicksilver.route": "auto",
+  "duckdb.confined_file_access": "on",
+  "duckdb.allowed_directories": "/var/lib/postgresql/prof/mirror",
+  "lake_visible_in_duckdb_query": [
+   [
+    "lake",
+    "ducklake",
+    true
+   ]
+  ],
+  "P0_explain_first_lines": [
+   "Custom Scan (QuicksilverRoute)  (cost=1912885.35..2258198.12 rows=10000008 width=48)",
+   "  Quicksilver: mirror",
+   "  Quicksilver Reason: 10500008 rows from mirrored tables, over 50000"
+  ]
+ },
+ "variants": {
+  "P0_routed": {
+   "min": 482.17092400000183,
+   "median": 492.6557859998866,
+   "raw": [
+    492.6557859998866,
+    490.5173359998116,
+    523.0079230000229,
+    490.35534299991923,
+    482.17092400000183,
+    529.2305369998758,
+    565.9164720000263
+   ],
+   "rows": 25,
+   "row_md5": "a21493bcedf6d56010cbe65502f0d43b"
+  },
+  "P1_captured_duckdb_query": {
+   "min": 470.2640169998631,
+   "median": 490.72903600017526,
+   "raw": [
+    501.10887800019555,
+    489.2626439996093,
+    492.2582210001565,
+    490.72903600017526,
+    510.62806199979605,
+    470.2640169998631,
+    472.4022400000649
+   ],
+   "rows": 25,
+   "row_md5": "a21493bcedf6d56010cbe65502f0d43b"
+  },
+  "P2_direct_ref_all_cols": {
+   "min": 462.36281200026497,
+   "median": 506.96053000001484,
+   "raw": [
+    506.96053000001484,
+    528.2918419998168,
+    475.2710789998673,
+    562.2694480002792,
+    508.61703900000066,
+    462.36281200026497,
+    483.60048799986544
+   ],
+   "rows": 25,
+   "row_md5": "a21493bcedf6d56010cbe65502f0d43b"
+  },
+  "P3_direct_ref_needed_cols": {
+   "min": 460.62243899996247,
+   "median": 474.3792079998457,
+   "raw": [
+    474.3467020002754,
+    496.98892900005376,
+    460.62243899996247,
+    467.5687159997324,
+    474.3792079998457,
+    511.022815999695,
+    519.8573829998168
+   ],
+   "rows": 25,
+   "row_md5": "a21493bcedf6d56010cbe65502f0d43b"
+  },
+  "P4_direct_ref_no_casts": {
+   "min": 462.07066399983887,
+   "median": 480.15514400003667,
+   "raw": [
+    570.4721050001353,
+    480.15514400003667,
+    505.3898449996268,
+    471.4906539998083,
+    473.65045499964253,
+    462.07066399983887,
+    483.5914440000124
+   ],
+   "rows": 25,
+   "row_md5": "a21493bcedf6d56010cbe65502f0d43b"
+  },
+  "P5_minimal_handwritten": {
+   "min": 449.12139999996725,
+   "median": 477.1408410001641,
+   "raw": [
+    507.3352499998691,
+    449.12139999996725,
+    464.3103919997884,
+    482.58667199979755,
+    477.1408410001641,
+    466.1541949999446,
+    494.2126129999451
+   ],
+   "rows": 25,
+   "row_md5": "a21493bcedf6d56010cbe65502f0d43b"
+  },
+  "P5_wrapped_count": {
+   "min": 440.7797329999994,
+   "median": 473.13931700000467,
+   "raw": [
+    463.8439630002722,
+    500.88739700004226,
+    473.13931700000467,
+    458.54807199975767,
+    440.7797329999994,
+    516.2603889998536,
+    482.59300100016844
+   ],
+   "rows": 1,
+   "row_md5": null
+  },
+  "P5_plain_again": {
+   "min": 465.38399400014896,
+   "median": 483.40843699998004,
+   "raw": [
+    494.47436899981767,
+    524.537897999835,
+    483.40843699998004,
+    465.38399400014896,
+    530.6597809999403,
+    481.65053399998214,
+    475.7866209997701
+   ],
+   "rows": 25,
+   "row_md5": "a21493bcedf6d56010cbe65502f0d43b"
+  }
+ },
+ "plans": {
+  "P1_explain_analyze": "ERR (PGDuckDB/CreatePlan) Prepared query returned an error: Parser Error: Expected a single SELECT statement\n\nLINE 1: SELECT query.* FROM system.main.query('EXPLAIN ANALYZE SELECT date_trunc(''month...\n                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "P1_explain": "ERR (PGDuckDB/CreatePlan) Prepared query returned an error: Parser Error: Expected a single SELECT statement\n\nLINE 1: SELECT query.* FROM system.main.query('EXPLAIN SELECT date_trunc(''month'':...\n                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "P5_explain_analyze": "ERR (PGDuckDB/CreatePlan) Prepared query returned an error: Parser Error: Expected a single SELECT statement\n\nLINE 1: SELECT query.* FROM system.main.query('EXPLAIN ANALYZE SELECT date_trunc(''month...\n                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "P5_explain": "ERR (PGDuckDB/CreatePlan) Prepared query returned an error: Parser Error: Expected a single SELECT statement\n\nLINE 1: SELECT query.* FROM system.main.query('EXPLAIN SELECT date_trunc(''month'',...\n                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+ }
+}

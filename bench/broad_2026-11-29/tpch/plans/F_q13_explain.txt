@@ -1,0 +1,24 @@
+Sort  (cost=143097.97..143098.47 rows=200 width=16)
+  Sort Key: (count(*)) DESC, (count(orders.o_orderkey)) DESC
+  ->  HashAggregate  (cost=143088.32..143090.32 rows=200 width=16)
+        Group Key: count(orders.o_orderkey)
+        ->  Finalize GroupAggregate  (cost=102835.88..140838.32 rows=150000 width=12)
+              Group Key: customer.c_custkey
+              ->  Gather Merge  (cost=102835.88..137838.32 rows=300000 width=12)
+                    Workers Planned: 2
+                    ->  Sort  (cost=101835.86..102210.86 rows=150000 width=12)
+                          Sort Key: customer.c_custkey
+                          ->  Partial HashAggregate  (cost=78955.85..86374.40 rows=150000 width=12)
+                                Group Key: customer.c_custkey
+                                Planned Partitions: 4
+                                ->  Parallel Hash Right Join  (cost=3822.68..40130.13 rows=606060 width=12)
+                                      Hash Cond: (orders.o_custkey = customer.c_custkey)
+                                      ->  Parallel Seq Scan on orders  (cost=0.00..34716.50 rows=606060 width=12)
+                                            Filter: ((o_comment)::text !~~ '%special%requests%'::text)
+                                      ->  Parallel Hash  (cost=3041.43..3041.43 rows=62500 width=4)
+                                            ->  Parallel Index Only Scan using customer_pkey on customer  (cost=0.42..3041.43 rows=62500 width=4)
+JIT:
+  Functions: 18
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: operator pg_catalog.!~~(pg_catalog.text,pg_catalog.text) and 2 more

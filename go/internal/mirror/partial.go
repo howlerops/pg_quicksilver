@@ -107,8 +107,10 @@ func (t *Table) canPatch(k rowKey, row map[string]any) bool {
 	if len(row) >= len(t.Order) {
 		return false // carries everything; there is nothing to leave behind
 	}
-	if _, ok := row[t.Key]; !ok {
-		return false // without the key it cannot be matched to a row
+	for _, c := range t.KeyCols {
+		if _, ok := row[c]; !ok {
+			return false // without the key it cannot be matched to a row
+		}
 	}
 	if _, ok := t.index.get(k); !ok {
 		// No whole row to stand on. This is a genuine insert, or a key whose
@@ -129,7 +131,7 @@ func (t *Table) canPatch(k rowKey, row map[string]any) bool {
 }
 
 // classifyPartial picks the keys in a batch that will be written as patches.
-func (t *Table) classifyPartial(upserts map[rowKey]map[string]any) (map[rowKey]bool, error) {
+func (t *Table) classifyPartial(upserts map[rowKey]map[string]any, moved map[rowKey]rowKey) (map[rowKey]bool, error) {
 	out := map[rowKey]bool{}
 	if !PartialDeltas || len(upserts) == 0 {
 		return out, nil
@@ -139,6 +141,9 @@ func (t *Table) classifyPartial(upserts map[rowKey]map[string]any) (map[rowKey]b
 	}
 	bySig := map[string][]rowKey{}
 	for k, row := range upserts {
+		if _, mv := moved[k]; mv {
+			continue // its row is under the old key; it is a whole-row write (moveKey)
+		}
 		if !t.canPatch(k, row) {
 			continue
 		}
@@ -208,7 +213,7 @@ func (t *Table) patchOverlay(withCompanions bool) (map[rowKey]map[string]any, er
 		}
 		// Files are listed oldest first, so a later patch for the same key wins.
 		for _, r := range rows {
-			out[t.keyOf(r[t.Key])] = r
+			out[t.rowKey(r)] = r
 		}
 	}
 	return out, nil

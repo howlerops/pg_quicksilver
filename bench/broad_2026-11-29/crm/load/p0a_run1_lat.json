@@ -1,0 +1,13 @@
+{
+ "prefix": "/var/lib/postgresql/crm/load/p0a",
+ "log_span_s": 180.03,
+ "tps_from_log": 3878.1,
+ "tx_logged": 698168,
+ "avg_ms": 4.079,
+ "p50_ms": 2.275,
+ "p95_ms": 13.752,
+ "p99_ms": 26.948,
+ "max_ms": 1027.518,
+ "sched_lag_avg_ms": null,
+ "sched_lag_p99_ms": null
+}

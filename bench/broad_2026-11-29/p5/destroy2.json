@@ -1,0 +1,33 @@
+{
+  "dryRun": false,
+  "destroyed": {
+    "project": "p5",
+    "removedItems": [
+      "replication slot mason_dev_p5_app from app",
+      "publication mason_dev_p5_app from app",
+      "/var/lib/postgresql/prof/mason/.mason/ (dev.log, duck.db, mason.log)"
+    ],
+    "replication": {
+      "database": "app",
+      "slot": "mason_dev_p5_app",
+      "publication": "mason_dev_p5_app"
+    },
+    "error": null
+  },
+  "removed": [
+    {
+      "name": "p5",
+      "removed": [
+        "replication slot mason_dev_p5_app from app",
+        "publication mason_dev_p5_app from app",
+        "/var/lib/postgresql/prof/mason/.mason/ (dev.log, duck.db, mason.log)"
+      ]
+    }
+  ],
+  "next": [
+    {
+      "command": "mason start",
+      "what": "syncs the tables again"
+    }
+  ]
+}

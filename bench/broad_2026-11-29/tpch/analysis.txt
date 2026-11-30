@@ -1,0 +1,104 @@
+==============================================================================================================
+TPC-H SF1 timing, 22 queries x {H, A, F, M}, pass 1 (warm-up + 5 runs) and pass 2 (5 runs)
+==============================================================================================================
+records: pass1 88, pass2 88; missing records: 0 []
+
+1. TABLE: median ms pass1 / pass2, answer status vs reference, routing (A and F)
+   reference kind per query: q01:H, q02:H, q03:H, q04:H, q05:H, q06:H, q07:H, q08:H, q09:H, q10:H, q11:H, q12:H, q13:H, q14:H, q15:H, q16:H, q17:NONE, q18:H, q19:H, q20:NONE, q21:H, q22:H
+q    | H                      | A                      | F                      | M                      | routing A / F
+------------------------------------------------------------------------------------------------------------------------
+q01  | 1620.8/1608.7 equal    | 1676.1/1593.8 equal    | 1661.5/1666.8 equal    | 89.3/84.5 equal        | A:heap(construct not on the allowlist) F:heap
+q02  | 191.5/206.6 equal      | 198.1/191.9 equal      | 189.2/226.7 equal      | 44.4/37.2 equal        | A:heap(construct not on the allowlist) F:heap
+q03  | 445.5/478.6 equal      | 497.5/466.5 equal      | 489.9/469.0 equal      | 57.6/53.5 equal        | A:heap(construct not on the allowlist) F:heap
+q04  | 156.9/197.3 equal      | 169.3/161.1 equal      | 165.7/175.6 equal      | 51.9/42.9 equal        | A:heap(construct not on the allowlist) F:heap
+q05  | 222.3/238.0 equal      | 258.4/221.1 equal      | 217.6/226.3 equal      | 64.9/55.3 equal        | A:heap(construct not on the allowlist) F:heap
+q06  | 295.4/310.8 equal      | 59.6/57.2 equal        | 56.1/49.9 equal        | 23.3/23.0 equal        | A:mirror(routed) F:mirror
+q07  | 388.4/367.6 equal      | 432.6/394.5 equal      | 375.3/379.3 equal      | 71.0/60.7 equal        | A:heap(construct not on the allowlist) F:heap
+q08  | 316.3/306.5 equal      | 310.6/314.2 equal      | 319.5/301.4 equal      | 67.7/55.2 equal        | A:heap(construct not on the allowlist) F:heap
+q09  | 1402.6/1377.1 equal    | 1402.8/1394.6 equal    | 1362.6/1368.6 equal    | 140.2/124.9 equal      | A:heap(construct not on the allowlist) F:heap
+q10  | 580.9/543.1 equal      | 605.2/533.4 equal      | 568.5/549.8 equal      | 87.6/94.2 equal        | A:heap(construct not on the allowlist) F:heap
+q11  | 125.9/121.2 equal      | 146.5/122.7 equal      | 125.3/119.2 equal      | 40.5/40.9 equal        | A:heap(construct not on the allowlist) F:heap
+q12  | 480.8/508.8 equal      | 507.7/490.4 equal      | 517.4/503.3 equal      | 57.7/57.9 equal        | A:heap(construct not on the allowlist) F:heap
+q13  | 650.2/604.0 equal      | 631.1/620.0 equal      | 662.7/660.0 equal      | 169.8/187.9 equal      | A:heap(construct not on the allowlist) F:heap
+q14  | 342.3/314.6 equal      | 343.9/353.2 equal      | 330.6/338.4 equal      | 51.9/52.9 equal        | A:heap(construct not on the allowlist) F:heap
+q15  | 362.8/340.5 equal      | 389.0/364.8 equal      | 387.3/373.2 equal      | 44.2/39.5 equal        | A:heap(construct not on the allowlist) F:heap
+q16  | 207.3/194.5 equal      | 247.6/213.2 equal      | 206.8/200.9 equal      | 130.7/146.7 equal      | A:heap(construct not on the allowlist) F:heap
+q17  | -/skip timeout         | -/skip timeout         | -/skip timeout         | 46.5/49.0 no-ref       | A:heap(construct not on the allowlist) F:heap
+q18  | 2695.4/2544.4 equal    | 2663.1/2677.7 equal    | 2843.1/2713.0 equal    | 101.5/99.1 equal       | A:heap(construct not on the allowlist) F:heap
+q19  | 405.0/396.1 equal      | 390.1/401.7 equal      | 439.8/376.1 equal      | 55.3/74.7 equal        | A:heap(construct not on the allowlist) F:heap
+q20  | -/skip timeout         | -/skip timeout         | -/skip timeout         | 63.7/55.8 no-ref       | A:heap(construct not on the allowlist) F:heap
+q21  | 474.0/455.4 equal      | 465.5/507.3 equal      | 487.1/457.4 equal      | 97.3/112.6 equal       | A:heap(construct not on the allowlist) F:heap
+q22  | 154.4/180.8 equal      | 161.6/172.3 equal      | 154.4/155.4 equal      | 106.2/104.3 equal      | A:heap(construct not on the allowlist) F:heap
+
+2. TOTALS (sum and geometric mean of medians, pass 1 and pass 2)
+queries where all four answered and matched the reference: 20: q01 q02 q03 q04 q05 q06 q07 q08 q09 q10 q11 q12 q13 q14 q15 q16 q18 q19 q21 q22
+  H: pass1 sum 11518.5 ms, geomean 401.0 ms | pass2 sum 11294.6 ms (n=20), geomean 402.7 ms (n=20)
+  A: pass1 sum 11556.4 ms, geomean 388.0 ms | pass2 sum 11251.7 ms (n=20), geomean 372.1 ms (n=20)
+  F: pass1 sum 11560.5 ms, geomean 375.4 ms | pass2 sum 11310.2 ms (n=20), geomean 369.1 ms (n=20)
+  M: pass1 sum 1552.8 ms, geomean 69.7 ms | pass2 sum 1548.0 ms (n=20), geomean 67.9 ms (n=20)
+over all queries each configuration answered (pass 1 ok):
+  H: n=20, pass1 sum 11518.5 ms, geomean 401.0 ms
+  A: n=20, pass1 sum 11556.4 ms, geomean 388.0 ms
+  F: n=20, pass1 sum 11560.5 ms, geomean 375.4 ms
+  M: n=22, pass1 sum 1663.1 ms, geomean 68.1 ms
+
+3. COUNTS
+  A: answered 20; by side {'heap': 19, 'mirror': 1}
+     not mirror: side=heap reason=construct not on the allowlist  x19
+  F: answered 20; by side {'heap': 19, 'mirror': 1}
+     not mirror: side=heap reason=construct not on the allowlist  x19
+  H pass1 status vs reference: {'equal': 20, 'timeout': 2}
+  A pass1 status vs reference: {'equal': 20, 'timeout': 2}
+  F pass1 status vs reference: {'equal': 20, 'timeout': 2}
+  M pass1 status vs reference: {'equal': 20, 'no-ref': 2}
+  H pass1 raw statuses: {'ok': 20, 'timeout': 2}
+
+4. RATIOS (median pass1 ms; ratio < 1 means first config faster)
+  F/M (n=20, geomean 5.39), sorted worst first:
+    q18 28.02  q01 18.61  q09 9.72  q12 8.97  q15 8.76  q03 8.50  q19 7.95  q10 6.49  q14 6.37  q07 5.29  q21 5.01  q08 4.72  q02 4.26  q13 3.90  q05 3.35  q04 3.20  q11 3.09  q06 2.41  q16 1.58  q22 1.45
+  A/M (n=20, geomean 5.57), sorted worst first:
+    q18 26.25  q01 18.77  q09 10.01  q12 8.80  q15 8.80  q03 8.63  q19 7.05  q10 6.91  q14 6.63  q07 6.09  q21 4.79  q08 4.59  q02 4.46  q05 3.98  q13 3.72  q11 3.62  q04 3.26  q06 2.56  q16 1.89  q22 1.52
+  H/A (n=20, geomean 1.03), sorted worst first:
+    q06 4.96  q19 1.04  q13 1.03  q08 1.02  q21 1.02  q18 1.01  q09 1.00  q14 1.00  q01 0.97  q02 0.97  q10 0.96  q22 0.95  q12 0.95  q15 0.93  q04 0.93  q07 0.90  q03 0.90  q05 0.86  q11 0.86  q16 0.84
+
+5. WORST F/M QUERIES (both correct): q18(28.02) q01(18.61) q09(9.72) q12(8.97) q15(8.76)
+   plan comparison: see plans/ (F explain, F explain analyze, DuckDB SQL, Mason EXPLAIN ANALYZE)
+
+ANSWER DETAILS
+  q17 H: timeout  canceling statement due to statement timeout [timed run 1]
+  q17 A: timeout  canceling statement due to statement timeout [warm-up]
+  q17 F: timeout  canceling statement due to statement timeout [warm-up]
+  q20 H: timeout  canceling statement due to statement timeout [timed run 1]
+  q20 A: timeout  canceling statement due to statement timeout [warm-up]
+  q20 F: timeout  canceling statement due to statement timeout [warm-up]
+  equal after 2-dp rounding but raw text differs (scale/trailing zeros): none
+  q17/q20 status: [('q17', 'H', 'timeout'), ('q17', 'A', 'timeout'), ('q17', 'F', 'timeout'), ('q17', 'M', 'no-ref'), ('q20', 'H', 'timeout'), ('q20', 'A', 'timeout'), ('q20', 'F', 'timeout'), ('q20', 'M', 'no-ref')]
+  pass1 stability (all runs same answer): []
+  pass2 stability: []
+
+6. NOTES (written after the analysis above)
+- MAJOR: configuration F ("forced mirror", quicksilver.route = mirror) did NOT run on the mirror for 19 of 20 answered queries.
+  The routing decision was heap with reason "construct not on the allowlist" (details: char/bpchar comparison, numeric division,
+  numeric(int) cast, CTE, varchar column, substring). Only q06 went to the mirror. The database has quicksilver.fallback = on, so the
+  refused statements fell back to the heap. A (auto) behaves the same way (19 heap, 1 mirror). Therefore the F and A columns are
+  effectively heap timings, and F/M and A/M measure heap against Mason. Forcing the mirror would need fallback off (or an allowlist change);
+  that was NOT run, because it changes the experiment design. quicksilver.join_domains is on in this database (env.sh describes the sidecar
+  with join domains off).
+- q17 and q20: H, A and F all timed out at 300 s (pass 1, warm-up or the single H run). No reference answer exists for either query.
+  Mason returned 1 row (q17) and 186 rows (q20), but nothing cross-checked them, so they are reported as "no-ref", not equal.
+- Equality: no query was equal only after rounding (raw text identical wherever rows matched); no pass-1 or pass-2 answer changed between runs.
+- Pass 2 skipped: H q17 and q20 (by design); A/F q17 and q20 (pass-1 timeout).
+- Plans (plans/ directory, for the five worst F/M queries q18, q01, q09, q12, q15): the F EXPLAIN ANALYZE files show heap plans
+  ("Quicksilver: heap"), and the DuckDB-log captures contain only the logging statements, because no mirror statement was sent.
+  Plan observations, from the plans only:
+  q18: F heap plan: Nested Loop join and a Partial GroupAggregate over lineitem, with 3 workers; execution 3101 ms. Mason: parallel
+    scan of orders with a dynamic filter (o_orderkey IN PRF(l_orderkey)) and a RIGHT hash join into customer, Top N 100 over the
+    grouped result; execution 85 ms.
+  q01: F heap: Parallel Seq Scan on lineitem (about 2.46M rows per worker) feeding a Partial HashAggregate and then a Sort before the
+    final GroupAggregate; 1788 ms. Mason: Sequential Scan with a Perfect Hash Group By and an Order By on 4 rows; 82 ms.
+  q09: F heap: Hash Join feeding a Nested Loop, then a Sort of 106k rows per worker before GroupAggregate; 1751 ms. Mason: Hash Group By
+    of 505k estimated rows, dynamic filter o_orderkey IN PRF(l_orderkey); 106 ms.
+  q12: F heap: Parallel Hash Join with a Parallel Seq Scan on orders (500k rows per worker) and a Sort before GroupAggregate; 608 ms.
+    Mason: Hash Group By on a join with a dynamic filter on the orders key; 41 ms.
+  q15: F heap: Parallel Seq Scan on lineitem, Partial HashAggregate, Gather Merge, then a Nested Loop against the max-revenue subquery;
+    382 ms. Mason: Hash Group By on 8.5k estimated rows and a join on supplier key; 24 ms.

@@ -8,8 +8,8 @@ SET search_path = public;
 -- runs and put back at the end, so that it goes on testing the same thing
 -- however long the list grows.
 CREATE TABLE public.qs_regress_widened AS
-  SELECT * FROM quicksilver.allowlist WHERE verified_by LIKE 'validate/widen.py%';
-DELETE FROM quicksilver.allowlist WHERE verified_by LIKE 'validate/widen.py%';
+  SELECT * FROM quicksilver.allowlist WHERE verified_by LIKE 'validate/widen.py%' OR verified_by LIKE 'validate/covstruct%';
+DELETE FROM quicksilver.allowlist WHERE verified_by LIKE 'validate/widen.py%' OR verified_by LIKE 'validate/covstruct%';
 SET client_min_messages = warning;
 CREATE SCHEMA qt;
 CREATE SCHEMA qtm;
@@ -204,27 +204,27 @@ SELECT b, id::text FROM qt.h WHERE id = 1;
 
 -- the session: clock, time zone, settings
 SELECT b FROM qt.h WHERE ts < now() AND id = 1;
-  b   
-------
- heap
+   b    
+--------
+ mirror
 (1 row)
 
 :last
- side |             reason             |          detail           
-------+--------------------------------+---------------------------
- heap | construct not on the allowlist | function pg_catalog.now()
+  side  | reason |           detail           
+--------+--------+----------------------------
+ mirror | routed | quicksilver.route = mirror
 (1 row)
 
 SELECT b, current_date > '2000-01-01' FROM qt.h WHERE id = 1;
-  b   | ?column? 
-------+----------
- heap | t
+   b    | ?column? 
+--------+----------
+ mirror | t
 (1 row)
 
 :last
- side |             reason             |        detail         
-------+--------------------------------+-----------------------
- heap | construct not on the allowlist | node SQLValueFunction
+  side  | reason |           detail           
+--------+--------+----------------------------
+ mirror | routed | quicksilver.route = mirror
 (1 row)
 
 SELECT b, ts::date FROM qt.h WHERE id = 1;
@@ -370,21 +370,21 @@ SELECT b, n * 2 FROM qt.h WHERE id = 1;
 (1 row)
 
 :last
- side |             reason             |                                       detail                                       
-------+--------------------------------+------------------------------------------------------------------------------------
- heap | construct not on the allowlist | function pg_catalog."numeric"(integer) (exact only as the operand of a comparison)
+ side |             reason             |                                                               detail                                                               
+------+--------------------------------+------------------------------------------------------------------------------------------------------------------------------------
+ heap | construct not on the allowlist | feature numeric arithmetic in a streaming position (an overflow would be raised after rows were sent; see docs/40 (Exact numeric))
 (1 row)
 
 SELECT b, n * 2.0 FROM qt.h WHERE id = 1;
-   b    | ?column? 
---------+----------
- mirror |    2.500
+  b   | ?column? 
+------+----------
+ heap |    2.500
 (1 row)
 
 :last
-  side  | reason |           detail           
---------+--------+----------------------------
- mirror | routed | quicksilver.route = mirror
+ side |             reason             |                                                               detail                                                               
+------+--------------------------------+------------------------------------------------------------------------------------------------------------------------------------
+ heap | construct not on the allowlist | feature numeric arithmetic in a streaming position (an overflow would be raised after rows were sent; see docs/40 (Exact numeric))
 (1 row)
 
 SELECT b FROM qt.h WHERE n > 1 AND id = 1;
@@ -849,9 +849,9 @@ SELECT * FROM quicksilver.allowlist_problems() ORDER BY 1;
 (4 rows)
 
 SELECT b FROM qt.h WHERE ts < now() AND id = 1;
-  b   
-------
- heap
+   b    
+--------
+ mirror
 (1 row)
 
 DELETE FROM quicksilver.allowlist WHERE verified_by = 'nobody';

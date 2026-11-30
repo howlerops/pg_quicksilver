@@ -1,0 +1,183 @@
+{
+ "count_by_status": {
+  "auto": {
+   "answered_by_mirror": true,
+   "join_rewritten_to_companions": false,
+   "markers": [
+    "Custom Scan (QuicksilverRoute)  (cost=409857.21..409858.73 rows=6 width=15)",
+    "Quicksilver: mirror",
+    "Quicksilver Reason: 4166670 rows from mirrored tables, over 50000"
+   ]
+  },
+  "plan_head": [
+   "Custom Scan (QuicksilverRoute)  (cost=409857.21..409858.73 rows=6 width=15)",
+   "  Quicksilver: mirror",
+   "  Quicksilver Reason: 4166670 rows from mirrored tables, over 50000",
+   "  Mirror Plan: ",
+   "\u256d\u2500 Order By \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+   "\u2502 Order By: status ASC      \u2502"
+  ],
+  "heap": {
+   "answered_by_mirror": false,
+   "join_rewritten_to_companions": false,
+   "markers": [
+    "Quicksilver: heap (quicksilver.route = heap)"
+   ]
+  }
+ },
+ "revenue_by_month_join": {
+  "auto": {
+   "answered_by_mirror": true,
+   "join_rewritten_to_companions": true,
+   "markers": [
+    "Custom Scan (QuicksilverRoute)  (cost=1120105.19..2454896.36 rows=10000008 width=48)",
+    "Quicksilver: mirror",
+    "Quicksilver Reason: 4375003 rows from mirrored tables, over 50000",
+    "Join keys: 1 rewritten to companions"
+   ]
+  },
+  "plan_head": [
+   "Custom Scan (QuicksilverRoute)  (cost=1120105.19..2454896.36 rows=10000008 width=48)",
+   "  Quicksilver: mirror",
+   "  Quicksilver Reason: 4375003 rows from mirrored tables, over 50000",
+   "  Join keys: 1 rewritten to companions",
+   "  Mirror Plan: ",
+   "\u256d\u2500 Order By \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e"
+  ],
+  "heap": {
+   "answered_by_mirror": false,
+   "join_rewritten_to_companions": false,
+   "markers": [
+    "Quicksilver: heap (quicksilver.route = heap)"
+   ]
+  }
+ },
+ "pk_lookup": {
+  "auto": {
+   "answered_by_mirror": false,
+   "join_rewritten_to_companions": false,
+   "markers": [
+    "Quicksilver: heap (cheap on the heap)",
+    "Quicksilver Detail: cost 8 under 10000, 1 rows from mirrored tables under 50000"
+   ]
+  },
+  "plan_head": [
+   "Index Scan using orders_pkey on orders  (cost=0.43..8.45 rows=1 width=267)",
+   "  Index Cond: (id = '00000055-f67c-4720-ae14-4da1efff2287'::uuid)",
+   "Quicksilver: heap (cheap on the heap)",
+   "Quicksilver Detail: cost 8 under 10000, 1 rows from mirrored tables under 50000"
+  ],
+  "heap": {
+   "answered_by_mirror": false,
+   "join_rewritten_to_companions": false,
+   "markers": [
+    "Quicksilver: heap (quicksilver.route = heap)"
+   ]
+  }
+ },
+ "count_star": {
+  "auto": {
+   "answered_by_mirror": true,
+   "join_rewritten_to_companions": false,
+   "markers": [
+    "Custom Scan (QuicksilverRoute)  (cost=212772.07..212772.08 rows=1 width=8)",
+    "Quicksilver: mirror",
+    "Quicksilver Reason: 4166670 rows from mirrored tables, over 50000"
+   ]
+  },
+  "plan_head": [
+   "Custom Scan (QuicksilverRoute)  (cost=212772.07..212772.08 rows=1 width=8)",
+   "  Quicksilver: mirror",
+   "  Quicksilver Reason: 4166670 rows from mirrored tables, over 50000",
+   "  Mirror Plan: ",
+   "\u256d\u2500 Column Data Scan \u2500\u256e",
+   "\u2502 ~1 row             \u2502"
+  ],
+  "heap": {
+   "answered_by_mirror": false,
+   "join_rewritten_to_companions": false,
+   "markers": [
+    "Quicksilver: heap (quicksilver.route = heap)"
+   ]
+  }
+ },
+ "sum_amount": {
+  "auto": {
+   "answered_by_mirror": true,
+   "join_rewritten_to_companions": false,
+   "markers": [
+    "Custom Scan (QuicksilverRoute)  (cost=399440.60..399440.61 rows=1 width=32)",
+    "Quicksilver: mirror",
+    "Quicksilver Reason: 4166670 rows from mirrored tables, over 50000"
+   ]
+  },
+  "plan_head": [
+   "Custom Scan (QuicksilverRoute)  (cost=399440.60..399440.61 rows=1 width=32)",
+   "  Quicksilver: mirror",
+   "  Quicksilver Reason: 4166670 rows from mirrored tables, over 50000",
+   "  Mirror Plan: ",
+   "\u256d\u2500 Ungrouped Aggregate \u2500\u2500\u2500\u2500\u2500\u256e",
+   "\u2502 Aggregates: sum(#0)       \u2502"
+  ],
+  "heap": {
+   "answered_by_mirror": false,
+   "join_rewritten_to_companions": false,
+   "markers": [
+    "Quicksilver: heap (quicksilver.route = heap)"
+   ]
+  }
+ },
+ "month_filter_agg": {
+  "auto": {
+   "answered_by_mirror": true,
+   "join_rewritten_to_companions": false,
+   "markers": [
+    "Custom Scan (QuicksilverRoute)  (cost=27535.88..27535.89 rows=1 width=40)",
+    "Quicksilver: mirror",
+    "Quicksilver Reason: 178698 rows from mirrored tables, over 50000"
+   ]
+  },
+  "plan_head": [
+   "Custom Scan (QuicksilverRoute)  (cost=27535.88..27535.89 rows=1 width=40)",
+   "  Quicksilver: mirror",
+   "  Quicksilver Reason: 178698 rows from mirrored tables, over 50000",
+   "  Mirror Plan: ",
+   "\u256d\u2500 Ungrouped Aggregate \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+   "\u2502 Aggregates: count_star(), sum(#0)                                                                                                        \u2502"
+  ],
+  "heap": {
+   "answered_by_mirror": false,
+   "join_rewritten_to_companions": false,
+   "markers": [
+    "Quicksilver: heap (quicksilver.route = heap)"
+   ]
+  }
+ },
+ "q_join_month": {
+  "auto": {
+   "answered_by_mirror": true,
+   "join_rewritten_to_companions": true,
+   "markers": [
+    "Custom Scan (QuicksilverRoute)  (cost=1912885.35..2258198.12 rows=10000008 width=48)",
+    "Quicksilver: mirror",
+    "Quicksilver Reason: 10500008 rows from mirrored tables, over 50000",
+    "Join keys: 1 rewritten to companions"
+   ]
+  },
+  "plan_head": [
+   "Custom Scan (QuicksilverRoute)  (cost=1912885.35..2258198.12 rows=10000008 width=48)",
+   "  Quicksilver: mirror",
+   "  Quicksilver Reason: 10500008 rows from mirrored tables, over 50000",
+   "  Join keys: 1 rewritten to companions",
+   "  Mirror Plan: ",
+   "\u256d\u2500 Hash Group By \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e"
+  ],
+  "heap": {
+   "answered_by_mirror": false,
+   "join_rewritten_to_companions": false,
+   "markers": [
+    "Quicksilver: heap (quicksilver.route = heap)"
+   ]
+  }
+ }
+}

@@ -1,0 +1,14 @@
+22:56:46 pgbench started pid 13059
+22:57:16 warm-up done
+22:58:15 i_defaults: 0.0% mirror, median mirror None ms, heap 453.09 ms
+22:59:09 ii_max_lag_1MB: 0.0% mirror, median mirror None ms, heap 568.33 ms
+22:59:30 iii_max_lag_16MB: 53.3% mirror, median mirror 308.21500000000003 ms, heap 266.61 ms
+22:59:50 iv_max_lag_256MB: 77.8% mirror, median mirror 211.2 ms, heap 1131.295 ms
+23:00:52 v_defaults_wait_500ms: 0.0% mirror, median mirror None ms, heap 877.98 ms
+23:01:13 vi_max_lag_16MB_wait_500ms: 75.6% mirror, median mirror 229.925 ms, heap 1760.06 ms
+23:01:41 heap under load median 398.1 ms
+23:03:41 phase C: 60 ticks
+23:05:41 phase C2 (strict): 60 ticks
+23:05:41 pgb.sh rc before wait: None
+23:08:47 pgb.sh finished rc=0 after 721 s
+23:08:48 DONE phase B and C

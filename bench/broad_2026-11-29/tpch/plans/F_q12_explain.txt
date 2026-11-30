@@ -1,0 +1,19 @@
+Finalize GroupAggregate  (cost=220006.11..220251.99 rows=7 width=27)
+  Group Key: lineitem.l_shipmode
+  ->  Gather Merge  (cost=220006.11..220251.82 rows=14 width=27)
+        Workers Planned: 2
+        ->  Partial GroupAggregate  (cost=219006.09..219250.18 rows=7 width=27)
+              Group Key: lineitem.l_shipmode
+              ->  Sort  (cost=219006.09..219036.59 rows=12201 width=27)
+                    Sort Key: lineitem.l_shipmode
+                    ->  Parallel Hash Join  (cost=177941.87..218177.96 rows=12201 width=27)
+                          Hash Cond: (orders.o_orderkey = lineitem.l_orderkey)
+                          ->  Parallel Seq Scan on orders  (cost=0.00..33154.00 rows=625000 width=24)
+                          ->  Parallel Hash  (cost=177789.36..177789.36 rows=12201 width=19)
+                                ->  Parallel Seq Scan on lineitem  (cost=0.00..177789.36 rows=12201 width=19)
+                                      Filter: ((l_shipmode = ANY ('{MAIL,SHIP}'::bpchar[])) AND (l_commitdate < l_receiptdate) AND (l_shipdate < l_commitdate) AND (l_receiptdate >= '1994-01-01'::date) AND (l_receiptdate < '1995-01-01'::date))
+JIT:
+  Functions: 21
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: operator pg_catalog.=(character,character) and 3 more

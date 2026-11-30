@@ -1,0 +1,3 @@
+free_before_bytes=9600405504  free_human=9.0G
+wal_lsn_before=2/B1011A48
+wal_lsn_after=2/E8D61BC8 rc=0

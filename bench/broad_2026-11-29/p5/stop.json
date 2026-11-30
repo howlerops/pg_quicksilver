@@ -1,0 +1,15 @@
+{
+  "stopped": [
+    "p5"
+  ],
+  "next": [
+    {
+      "command": "mason start",
+      "what": "resume, in seconds (in the project's folder)"
+    },
+    {
+      "command": "mason destroy",
+      "what": "remove its synced data and its state; your files stay"
+    }
+  ]
+}

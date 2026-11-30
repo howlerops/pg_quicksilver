@@ -16,6 +16,7 @@
 
 #include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef __GLIBC__
@@ -55,9 +56,11 @@
 #include "nodes/makefuncs.h"
 #include "nodes/nodeFuncs.h"
 #include "nodes/queryjumble.h"
+#include "optimizer/clauses.h"
 #include "optimizer/optimizer.h"
 #include "optimizer/planner.h"
 #include "parser/parse_func.h"
+#include "parser/parse_oper.h"
 #include "parser/parse_relation.h"
 #include "parser/parsetree.h"
 #include "storage/condition_variable.h"
@@ -115,6 +118,8 @@ PG_MODULE_MAGIC;
 /* what a decision depends on in the session TimeZone (custom_private: the eighth element) */
 #define QS_ZONE_USED	1
 #define QS_ZONE_HOUR	2
+/* the statement casts a date to timestamptz (timestamptz(date)): the "timezone_date" table admits the zone */
+#define QS_ZONE_CAST	4
 /* The role the mirror side runs as; created by pg_quicksilver--0.1.sql (docs/40, "Ordinary roles") */
 #define QS_MIRROR_ROLE		"quicksilver_mirror_reader"
 
@@ -214,6 +219,7 @@ typedef enum
 	QR_JOIN_INCOMPLETE,
 	QR_TIMEZONE,
 	QR_NOT_STANDBY,
+	QR_FOLDED_TIME,
 	QR_NREASONS
 } QsReason;
 
@@ -241,6 +247,7 @@ static const char *const qs_reason_names[QR_NREASONS] = {
 	"a join domain column is not complete on this node",
 	"the session time zone is not proven for this statement",
 	"this node is not a standby: its mirror is no longer fed",
+	"a time value folded at plan time was made in another transaction or time zone",
 };
 
 /* ---------------------------------------------------------------- shared memory */
@@ -397,6 +404,9 @@ typedef struct QsAllowEntry
 	bool		cmp_only;		/* function: only as the direct operand of a comparison */
 	bool		errors;			/* PostgreSQL can raise an error from it that the mirror may never evaluate */
 	bool		zone;			/* function: its result depends on the session TimeZone; see qs_check_zone */
+	bool		constpos;		/* function: exact only with constant positions (substring) */
+	bool		bucket;			/* function: width_bucket over integer constants; see qs_check_bucket */
+	bool		zone_cast;		/* function: a date-to-timestamptz conversion; the "timezone_date" table admits the zone */
 } QsAllowEntry;
 
 typedef struct QsNameEntry
@@ -503,6 +513,8 @@ static bool qs_join_domains = true;	/* quicksilver.join_domains */
 static int	qs_join_keys_now = 0;	/* rewritten by the decision being made: EXPLAIN */
 static List *qs_join_used_now = NIL;	/* the join domain columns those rewrites compare: (heap oid, column) */
 static int	qs_zone_flags_now = 0;	/* the decision being made: QS_ZONE_* of the time zone it depends on */
+static char *qs_fold_zone_now = NULL;	/* the TimeZone the decision folded in, if it folded a stable value (qs_fold_stamp) */
+static char *qs_fold_xact_now = NULL;	/* the transaction the decision folded in (start:lxid), if it read the clock */
 
 /*
  * The one operator the rewrite compares companions with: =(bigint,bigint), and
@@ -743,6 +755,8 @@ typedef struct QsWalk
 	Bitmapset  *params;
 	bool		zone_used;		/* a time-zone dependent function is in the statement */
 	bool		zone_hour;	/* ... and one of them truncates to the hour */
+	bool		bucket_used;	/* a width_bucket is in the statement: qs_bucket_mutator rewrites it */
+	bool		zone_cast;	/* ... or converts a date to timestamptz (QS_ZONE_CAST) */
 } QsWalk;
 
 static void
@@ -941,6 +955,24 @@ qs_load_allowlist(Snapshot snap)
 			}
 			continue;
 		}
+		if (strcmp(kind, "timezone_date") == 0)
+		{
+			/*
+			 * A time zone in which date-to-timestamptz agrees with the mirror's
+			 * (validate/tz_date.py): "timezone_date:<zone>". Read by qs_check_zone_cast and qs_zone_check.
+			 */
+			char		name[64];
+
+			if (strlen(ident) > 40)
+			{
+				qs_problem("%s %s: cannot be allowlisted", kind, ident);
+				continue;
+			}
+			memset(name, 0, sizeof(name));
+			snprintf(name, sizeof(name), "timezone_date:%s", ident);
+			hash_search(qs_name_hash, name, HASH_ENTER, NULL);
+			continue;
+		}
 		if (strcmp(kind, "node") == 0 || strcmp(kind, "feature") == 0)
 		{
 			char		name[64];
@@ -1044,6 +1076,9 @@ qs_load_allowlist(Snapshot snap)
 		e->cmp_only = qs_array_has(slot, 5, "cmp_only");
 		e->errors = qs_array_has(slot, 5, "errors");
 		e->zone = qs_array_has(slot, 5, "zone");
+		e->constpos = qs_array_has(slot, 5, "constpos");
+		e->bucket = qs_array_has(slot, 5, "bucket");
+		e->zone_cast = qs_array_has(slot, 5, "zonecast");
 	}
 done:
 	ExecDropSingleTupleTableSlot(slot);
@@ -1062,12 +1097,28 @@ static QsAllowEntry *qs_allow_lookup(QsAllowKind kind, Oid oid, Oid oid2);
 static bool qs_must_rethrow(int sqlerrcode);
 static bool qs_mirror_error_ok(ErrorData *ed);
 static void qs_rethrow(ErrorData *ed);
+static bool qs_fold_check(const char *zone_then, const char *xact_then, char *why, size_t whylen);
 
 /* How a mirror column of type (mtype, mmod) becomes the heap's (htype, hmod). */
 static bool
 qs_storage_cast_ok(Oid htype, int32 hmod, Oid mtype, int32 mmod, bool *need_cast)
 {
 	*need_cast = true;
+	/*
+	 * char(n) is stored padded to n, as its output prints it. Whichever text type the mirror declares
+	 * (the sidecar's view casts the DuckLake text to character(n)), the routed subquery trims the
+	 * value (qs_build_mirror_body), so the engine's comparisons are PostgreSQL's bpchar comparisons.
+	 * The untrimmed column is never exposed. A char column with no length is not exposed either: its
+	 * values are not padded, so the trimmed form would not be its output.
+	 */
+	if (htype == BPCHAROID)
+	{
+		if (hmod < 0)
+			return false;
+		if (mtype == BPCHAROID)
+			return mmod == hmod;
+		return mtype == TEXTOID;
+	}
 	if (htype == mtype)
 	{
 		if (hmod == mmod)
@@ -1082,6 +1133,8 @@ qs_storage_cast_ok(Oid htype, int32 hmod, Oid mtype, int32 mmod, bool *need_cast
 	if (htype == INT2OID && mtype == INT4OID)
 		return true;
 	if (htype == UUIDOID && mtype == TEXTOID)
+		return true;
+	if (htype == VARCHAROID && mtype == TEXTOID)
 		return true;
 	return false;
 }
@@ -1424,7 +1477,19 @@ qs_build_mirror_body(QsMirror *m)
 			continue;
 		}
 		m->col_ok[i] = true;
-		if (need_cast)
+		if (need_cast && att->atttypid == BPCHAROID)
+			/*
+			 * The engine sees the trimmed value: its CHAR(n) is a VARCHAR that keeps the value it
+			 * is given, unpadded, so comparisons and the text functions take PostgreSQL's bpchar
+			 * rules (trailing blanks are not significant). Output is re-padded where it is returned
+			 * (qs_analyse), and LIKE, regular expressions and octet_length, which see the padding,
+			 * are not allowlisted.
+			 */
+			appendStringInfo(&sql, "CAST(pg_catalog.rtrim(CAST(m.%s AS pg_catalog.text), ' ') AS %s) AS %s",
+							 quote_identifier(NameStr(att->attname)),
+							 format_type_with_typemod(att->atttypid, att->atttypmod),
+							 quote_identifier(NameStr(att->attname)));
+		else if (need_cast)
 			appendStringInfo(&sql, "CAST(m.%s AS %s) AS %s", quote_identifier(NameStr(att->attname)),
 							 format_type_with_typemod(att->atttypid, att->atttypmod),
 							 quote_identifier(NameStr(att->attname)));
@@ -2111,11 +2176,25 @@ qs_duck_end(bool failed)
 	 * DuckDB does do is invalidate its transaction, and the next statement in
 	 * it is refused. So one is sent: if it is refused, the result that came
 	 * before it was cut short.
+	 *
+	 * The probe must be a statement; COMMIT is not one. DuckDB 2.0.1 answers
+	 * COMMIT in an invalidated transaction with success and rolls it back
+	 * silently, so a COMMIT alone would hide the cut-short result. The probe
+	 * and the COMMIT go in one call (a call costs about as much as a
+	 * statement inside it), and the probe returns no rows, which keeps the
+	 * NOTICE pg_duckdb writes for a result short. If that call fails, the
+	 * probe is sent alone: it is refused only if the transaction is invalid,
+	 * which is the cut-short case; a COMMIT that failed on a valid
+	 * transaction is ignored, as it always was.
 	 */
-	if (ok)
-		ok = qs_duck_raw("SELECT 1");
-	if (!ok || !qs_duck_raw("COMMIT"))
+	if (!ok)
 		(void) qs_duck_raw("ROLLBACK");
+	else if (!qs_duck_raw("SELECT 1 WHERE false; COMMIT"))
+	{
+		/* the probe or the COMMIT failed: the probe alone says which */
+		ok = qs_duck_raw("SELECT 1 WHERE false");
+		(void) qs_duck_raw("ROLLBACK");
+	}
 	if (ok)
 		qs_attach_open = false;
 	else if (qs_attach_open)
@@ -2584,6 +2663,9 @@ qs_mirror_key_now(void)
 			h = qs_fp_bytes(h, &e->cmp_only, sizeof(bool));
 			h = qs_fp_bytes(h, &e->errors, sizeof(bool));
 			h = qs_fp_bytes(h, &e->zone, sizeof(bool));
+			h = qs_fp_bytes(h, &e->bucket, sizeof(bool));
+			h = qs_fp_bytes(h, &e->constpos, sizeof(bool));
+			h = qs_fp_bytes(h, &e->zone_cast, sizeof(bool));
 			sum += h;
 		}
 	}
@@ -3118,6 +3200,37 @@ qs_check_func(QsWalk *w, QsAllowKind kind, Oid funcid, Oid collid)
 }
 
 /*
+ * substring(text, start[, length]) with the positions as constants: the start at least 1, the length
+ * at least 0. Outside that, PostgreSQL counts back from the start (a start of 0 or less takes a
+ * part of the string before its first character) and DuckDB does not, so a position that is not a
+ * constant in that range stays on the heap.
+ */
+static void
+qs_check_positions(QsWalk *w, FuncExpr *f, const char *name)
+{
+	ListCell   *la;
+	int			i = 0;
+
+	foreach(la, f->args)
+	{
+		Node	   *arg = (Node *) lfirst(la);
+		int32		least;
+
+		i++;
+		if (i == 1)
+			continue;
+		least = i == 2 ? 1 : 0;
+		if (!IsA(arg, Const) || ((Const *) arg)->constisnull || ((Const *) arg)->consttype != INT4OID ||
+			DatumGetInt32(((Const *) arg)->constvalue) < least)
+		{
+			qs_add(w, "function", name,
+				   "a position that is not a constant (the start at least 1, the length at least 0): PostgreSQL counts differently outside that");
+			return;
+		}
+	}
+}
+
+/*
  * date_trunc(text, timestamptz) reads the session TimeZone, so it is admitted
  * only for a unit proven for every zone in the table, and only while the
  * session's zone is one of them. The unit must be a string constant
@@ -3193,6 +3306,23 @@ qs_check_zone(QsWalk *w, FuncExpr *f, const char *name)
 }
 
 /*
+ * timestamptz(date) (the implicit cast under date_trunc('month', a date), or a comparison of a date
+ * with a timestamptz) takes its time zone from the session: PostgreSQL makes local midnight of the
+ * date, DuckDB does the same in its own TimeZone. Admitted only in a zone the "timezone_date" table
+ * names (validate/tz_date.py), and the zone is checked again when the plan runs (QS_ZONE_CAST).
+ */
+static void
+qs_check_zone_cast(QsWalk *w, const char *kind, const char *name)
+{
+	const char *zone = GetConfigOption("TimeZone", true, false);
+
+	w->zone_cast = true;
+	if (zone == NULL || strlen(zone) > 40 || !qs_name_allowed("timezone_date", zone))
+		qs_add(w, kind, name,
+			   psprintf("time zone \"%s\" is not proven for dates", zone ? zone : "?"));
+}
+
+/*
  * May a routed statement with these flags run in this session? The session's
  * zone must be admitted (qs_zone_ok), and DuckDB's TimeZone must be that zone:
  * pg_duckdb sets it whenever the session's changes (its GUC hook), and the
@@ -3205,8 +3335,17 @@ qs_zone_check(int flags, char *why, size_t whylen)
 	const char *zone;
 	char		sql[320];
 
-	if (!qs_zone_ok((flags & QS_ZONE_HOUR) != 0, why, whylen))
+	if ((flags & QS_ZONE_USED) && !qs_zone_ok((flags & QS_ZONE_HOUR) != 0, why, whylen))
 		return false;
+	if (flags & QS_ZONE_CAST)
+	{
+		zone = GetConfigOption("TimeZone", true, false);
+		if (zone == NULL || strlen(zone) > 40 || !qs_name_allowed("timezone_date", zone))
+		{
+			snprintf(why, whylen, "time zone \"%s\" is not proven for dates (timestamptz(date))", zone ? zone : "?");
+			return false;
+		}
+	}
 	zone = GetConfigOption("TimeZone", true, false);
 	snprintf(sql, sizeof(sql),
 			 "SELECT CASE WHEN current_setting('TimeZone') = '%s' THEN 1 "
@@ -3218,6 +3357,204 @@ qs_zone_check(int flags, char *why, size_t whylen)
 		return false;
 	}
 	return true;
+}
+
+/*
+ * width_bucket(operand, bound1, bound2, count) on double precision. DuckDB has no such function, so the
+ * router writes it out (qs_bucket_case) as the expression PostgreSQL computes, and admits it only where that
+ * expression is exact and PostgreSQL raises no error: the operand is an integer converted to double
+ * precision (never NaN or infinite, and exact), the bounds are integral constants below 2^31 in
+ * magnitude and differ, and the count is an integer constant from 1 to 2^20. Then every product and
+ * difference is an integer below 2^53, and the one division is correctly rounded in both engines, so the
+ * floor of the quotient is the same. Anything else stays on the heap.
+ */
+static bool
+qs_bucket_bound(Node *n, double *out)
+{
+	Const	   *c;
+	double		v;
+
+	/* a literal integer is converted to double precision at parse time: float8(integer) of a constant */
+	if (IsA(n, FuncExpr) && ((FuncExpr *) n)->funcformat == COERCE_IMPLICIT_CAST &&
+		((FuncExpr *) n)->funcresulttype == FLOAT8OID && list_length(((FuncExpr *) n)->args) == 1 &&
+		IsA(linitial(((FuncExpr *) n)->args), Const))
+	{
+		Const	   *ic = (Const *) linitial(((FuncExpr *) n)->args);
+
+		if (ic->constisnull || (ic->consttype != INT4OID && ic->consttype != INT2OID))
+			return false;
+		v = ic->consttype == INT4OID ? (double) DatumGetInt32(ic->constvalue) :
+			(double) DatumGetInt16(ic->constvalue);
+	}
+	else
+	{
+		if (!IsA(n, Const))
+			return false;
+		c = (Const *) n;
+		if (c->constisnull || c->consttype != FLOAT8OID)
+			return false;
+		v = DatumGetFloat8(c->constvalue);
+	}
+	if (v != floor(v) || fabs(v) >= 2147483648.0)	/* also false for NaN and infinities */
+		return false;
+	*out = v;
+	return true;
+}
+
+static bool
+qs_bucket_count(Node *n, int32 *out)
+{
+	Const	   *c;
+
+	if (!IsA(n, Const))
+		return false;
+	c = (Const *) n;
+	if (c->constisnull || c->consttype != INT4OID)
+		return false;
+	*out = DatumGetInt32(c->constvalue);
+	return *out >= 1 && *out <= 1048576;
+}
+
+static bool
+qs_bucket_operand_ok(Node *op)
+{
+	FuncExpr   *f;
+
+	if (!IsA(op, FuncExpr))
+		return false;
+	f = (FuncExpr *) op;
+	return f->funcformat == COERCE_IMPLICIT_CAST && f->funcresulttype == FLOAT8OID &&
+		list_length(f->args) == 1 &&
+		(exprType(linitial(f->args)) == INT2OID || exprType(linitial(f->args)) == INT4OID);
+}
+
+static void
+qs_check_bucket(QsWalk *w, FuncExpr *f, const char *name)
+{
+	double		x1 = 0;
+	double		x2 = 0;
+	int32		k = 0;
+	const char *why = NULL;
+
+	if (list_length(f->args) != 4)
+		why = "width_bucket takes four arguments";
+	else if (!qs_bucket_operand_ok(linitial(f->args)) && !qs_bucket_bound(linitial(f->args), &x1))
+		why = "the operand must be an integer converted to double precision, or an integral constant";
+	else if (!qs_bucket_bound(lsecond(f->args), &x1) || !qs_bucket_bound(lthird(f->args), &x2))
+		why = "the bounds must be integral constants of magnitude below 2^31";
+	else if (x1 == x2)
+		why = "the bounds must differ: PostgreSQL raises an error when they are equal";
+	else if (!qs_bucket_count(lfourth(f->args), &k))
+		why = "the count must be an integer constant from 1 to 2^20";
+	if (why != NULL)
+		qs_add(w, "function", name, why);
+}
+
+static Const *
+qs_int4_const(int32 v)
+{
+	return makeConst(INT4OID, -1, InvalidOid, sizeof(int32), Int32GetDatum(v), false, true);
+}
+
+static Node *
+qs_op2(const char *op, Node *l, Node *r)
+{
+	return (Node *) make_op(NULL, list_make1(makeString(pstrdup(op))), l, r, NULL, -1);
+}
+
+/* the expression PostgreSQL's width_bucket computes, for a call qs_check_bucket admitted */
+static Node *
+qs_bucket_case(FuncExpr *f)
+{
+	Node	   *op = linitial(f->args);
+	Node	   *b1;
+	Node	   *b2;
+	Const	   *cnt = (Const *) lfourth(f->args);
+	double		x1 = 0;
+	double		x2 = 0;
+	bool		up;
+	int32		k = DatumGetInt32(cnt->constvalue);
+
+	Node	   *dk;
+	Node	   *lo;
+	Node	   *hi;
+	Node	   *quot;
+	Node	   *fl;
+	Node	   *idx;
+	CaseExpr   *ce = makeNode(CaseExpr);
+	CaseWhen   *w1 = makeNode(CaseWhen);
+	CaseWhen   *w2 = makeNode(CaseWhen);
+	Oid			floorargs[1] = {FLOAT8OID};
+	Oid			floorfn;
+	Oid			int4fn;
+
+	/* qs_check_bucket admitted these: integral values, unequal; the constants are rebuilt as float8 */
+	(void) qs_bucket_bound(lsecond(f->args), &x1);
+	(void) qs_bucket_bound(lthird(f->args), &x2);
+	up = x1 < x2;
+	b1 = (Node *) makeConst(FLOAT8OID, -1, InvalidOid, sizeof(float8), Float8GetDatum(x1), false, FLOAT8PASSBYVAL);
+	b2 = (Node *) makeConst(FLOAT8OID, -1, InvalidOid, sizeof(float8), Float8GetDatum(x2), false, FLOAT8PASSBYVAL);
+	dk = (Node *) makeConst(FLOAT8OID, -1, InvalidOid, sizeof(float8), Float8GetDatum((float8) k), false,
+							FLOAT8PASSBYVAL);
+	/*
+	 * PostgreSQL: dcount * (operand - bound1) / (bound2 - bound1) for bound1 < bound2, and
+	 * dcount * (bound1 - operand) / (bound1 - bound2) when reversed; floor, then the bucket.
+	 */
+	if (up)
+	{
+		lo = qs_op2("<", copyObject(op), (Node *) copyObject(b1));
+		hi = qs_op2(">=", copyObject(op), (Node *) copyObject(b2));
+		quot = qs_op2("/",
+					  qs_op2("*", copyObject(dk), qs_op2("-", copyObject(op), (Node *) copyObject(b1))),
+					  qs_op2("-", (Node *) copyObject(b2), (Node *) copyObject(b1)));
+	}
+	else
+	{
+		lo = qs_op2(">", copyObject(op), (Node *) copyObject(b1));
+		hi = qs_op2("<=", copyObject(op), (Node *) copyObject(b2));
+		quot = qs_op2("/",
+					  qs_op2("*", copyObject(dk), qs_op2("-", (Node *) copyObject(b1), copyObject(op))),
+					  qs_op2("-", (Node *) copyObject(b1), (Node *) copyObject(b2)));
+	}
+	floorfn = LookupFuncName(list_make2(makeString("pg_catalog"), makeString("floor")), 1, floorargs, false);
+	fl = (Node *) makeFuncExpr(floorfn, FLOAT8OID, list_make1(quot), InvalidOid, InvalidOid,
+							   COERCE_EXPLICIT_CALL);
+	int4fn = LookupFuncName(list_make2(makeString("pg_catalog"), makeString("int4")), 1, floorargs, false);
+	fl = (Node *) makeFuncExpr(int4fn, INT4OID, list_make1(fl), InvalidOid, InvalidOid, COERCE_EXPLICIT_CAST);
+	idx = qs_op2("+", fl, (Node *) qs_int4_const(1));
+
+	w1->expr = (Expr *) lo;
+	w1->result = (Expr *) qs_int4_const(0);
+	w1->location = -1;
+	w2->expr = (Expr *) hi;
+	w2->result = (Expr *) qs_int4_const(k + 1);
+	w2->location = -1;
+	ce->casetype = INT4OID;
+	ce->casecollid = InvalidOid;
+	ce->arg = NULL;
+	ce->args = list_make2(w1, w2);
+	ce->defresult = (Expr *) idx;
+	ce->location = -1;
+	return (Node *) ce;
+}
+
+/* replaces each width_bucket that qs_check_bucket admitted; the rest of the tree is copied as it is */
+static Node *
+qs_bucket_mutator(Node *node, void *context)
+{
+	if (node == NULL)
+		return NULL;
+	if (IsA(node, FuncExpr))
+	{
+		FuncExpr   *f = (FuncExpr *) node;
+		QsAllowEntry *e = qs_allow_lookup(QA_FUNC, f->funcid, InvalidOid);
+
+		if (e && e->bucket)
+			return qs_bucket_case(f);
+	}
+	if (IsA(node, Query))
+		return (Node *) query_tree_mutator((Query *) node, qs_bucket_mutator, context, 0);
+	return expression_tree_mutator(node, qs_bucket_mutator, context);
 }
 
 /*
@@ -3258,6 +3595,23 @@ qs_check_sortgroup(QsWalk *w, List *clauses, List *tlist, bool ordering, bool eq
 }
 
 /*
+ * A character constant is compared trimmed, as the engine's column values are (qs_build_mirror_body).
+ * One with trailing blanks would keep them in the engine, where they are significant: refused.
+ */
+static void
+qs_check_char_const(QsWalk *w, Const *c)
+{
+	char	   *txt;
+
+	if (c->consttype != BPCHAROID || c->constisnull)
+		return;
+	txt = TextDatumGetCString(c->constvalue);
+	if (txt[0] != '\0' && txt[strlen(txt) - 1] == ' ')
+		qs_add(w, "constant", "character constant with trailing blanks",
+			   "the engine would keep the blanks: write the constant without them");
+}
+
+/*
  * PostgreSQL's numeric carries its scale in each value; the mirror's decimal
  * carries it in the column. A literal PostgreSQL prints without a decimal
  * point, or has to quote, reaches DuckDB as DECIMAL(18,3) and drags every
@@ -3270,6 +3624,7 @@ qs_check_const(QsWalk *w, Const *c)
 	char	   *txt;
 	bool		ok;
 
+	qs_check_char_const(w, c);
 	if (e == NULL || !e->need_typmod)
 		return;
 	if (c->constisnull)
@@ -3285,6 +3640,346 @@ qs_check_const(QsWalk *w, Const *c)
 	if (!ok)
 		qs_add(w, "constant", "numeric literal without a decimal point",
 			   "the mirror would give it three decimals; write 2.0, or compare with it");
+}
+
+/*
+ * Exact numeric arithmetic (docs/40, "Exact numeric"). PostgreSQL's numeric
+ * adds, subtracts and multiplies exactly, and each result carries a scale of
+ * its own: + and - keep the larger of the two scales, * adds them. DuckDB's
+ * DECIMAL does the same when its declared width holds the result and gives
+ * the result the scale the operands have, but it chooses the width itself:
+ * the product of two DECIMAL(p<=18) is DECIMAL(18,..), so a product of more
+ * than 18 digits overflows and DuckDB raises an error, which the router
+ * answers from the heap (a slower answer, never a different one). Two rules
+ * make the routed arithmetic exact where it can be:
+ *
+ *   - An integer operand (numeric(integer) of PostgreSQL) reaches DuckDB as a
+ *     bare integer, which it gives three decimals when it makes it a decimal:
+ *     n * 2 came back -9841.62000. Every such operand is cast to DECIMAL(p,0),
+ *     p being the integer's digits, so the scale is the PostgreSQL one.
+ *   - A product whose exact result can have more than 18 digits has both
+ *     operands cast to DECIMAL(38,s), their own scale, so DuckDB computes it
+ *     in 128 bits. Measured in DuckDB over 1M rows, that costs about 10% more
+ *     for the product (sum(a*2.0) 8.9 ms, the same sum in 128 bits 9.9 ms); a
+ *     product that fits 18 digits is not cast.
+ *
+ * The digit bound is computed from the declared types (a column's precision, a
+ * literal's digits, an integer's width); a value of a numeric(p,s) column has
+ * at most p digits, so the bound is exact for what the mirror holds. The
+ * statement is refused when a result can have more than 38 digits, and when a
+ * sum() argument has more than 26 (qs_expr_walker): DuckDB would raise an
+ * error for such a value, and an error raised after rows have streamed to the
+ * client would be one the heap does not give. Within the bound the cast
+ * decides only whether a product needs the 128-bit width (qs_widen_mutator).
+ */
+#define QS_NUM_NARROW_DIGITS	18
+#define QS_NUM_WIDE_DIGITS		38
+#define QS_NUM_MAX_BOUND		1000
+
+static bool
+qs_num_arith(Oid funcid)
+{
+	return funcid == F_NUMERIC_ADD || funcid == F_NUMERIC_SUB || funcid == F_NUMERIC_MUL;
+}
+
+/* the digits an integer of this width has, when numeric(integer) widens it; 0 for any other function */
+static int
+qs_num_int_digits(Oid funcid)
+{
+	switch (funcid)
+	{
+		case F_NUMERIC_INT2:	/* numeric(smallint): pg_proc 1782 */
+			return 5;
+		case F_NUMERIC_INT4:	/* numeric(integer): pg_proc 1740 */
+			return 10;
+		case F_NUMERIC_INT8:	/* numeric(bigint): pg_proc 1781 */
+			return 19;
+		default:
+			return 0;
+	}
+}
+
+/* an integer operand: numeric(integer) as an implicit cast, its digits; 0 otherwise */
+static int
+qs_num_int_operand(Node *node)
+{
+	FuncExpr   *f;
+
+	if (node == NULL || !IsA(node, FuncExpr))
+		return 0;
+	f = (FuncExpr *) node;
+	if (f->funcformat != COERCE_IMPLICIT_CAST)
+		return 0;
+	return qs_num_int_digits(f->funcid);
+}
+
+/*
+ * The digits an expression of type numeric can have, from the declared types:
+ * intd before the point and scale after it. False where it is not known.
+ */
+static bool
+qs_num_bound(Node *node, int *intd, int *scale)
+{
+	int			digits;
+
+	if (node == NULL)
+		return false;
+	if (IsA(node, Var))
+	{
+		Var		   *v = (Var *) node;
+		int32		tm;
+
+		if (v->vartype != NUMERICOID || v->vartypmod < VARHDRSZ)
+			return false;
+		tm = v->vartypmod - VARHDRSZ;
+		*scale = tm & 0xffff;
+		*intd = (tm >> 16) - *scale;
+		return *intd >= 0;
+	}
+	if (IsA(node, Const))
+	{
+		Const	   *c = (Const *) node;
+		char	   *txt;
+		int			ints = 0,
+					fracs = 0;
+		bool		point = false;
+		const char *p;
+
+		if (c->consttype != NUMERICOID || c->constisnull)
+			return false;
+		txt = DatumGetCString(DirectFunctionCall1(numeric_out, c->constvalue));
+		for (p = txt; *p; p++)
+		{
+			if (*p == '-')
+				continue;
+			if (*p == '.')
+			{
+				point = true;
+				continue;
+			}
+			if (!isdigit((unsigned char) *p))
+				return false;		/* NaN, Infinity */
+			if (point)
+				fracs++;
+			else
+				ints++;
+		}
+		*intd = ints;
+		*scale = fracs;
+		return true;
+	}
+	if ((digits = qs_num_int_operand(node)) > 0)
+	{
+		Node	   *arg = (Node *) linitial(((FuncExpr *) node)->args);
+
+		*intd = digits;
+		*scale = 0;
+		/* an integer literal has the digits of its value (the wrap still gives the type's precision) */
+		if (IsA(arg, Const) && !((Const *) arg)->constisnull)
+		{
+			Const	   *c = (Const *) arg;
+			uint64		m;
+			int			n = 1;
+
+			if (c->consttype == INT8OID)
+			{
+				int64		v = DatumGetInt64(c->constvalue);
+
+				m = v < 0 ? (uint64) (-(v + 1)) + 1 : (uint64) v;
+			}
+			else
+			{
+				int64		v = c->consttype == INT4OID ? (int64) DatumGetInt32(c->constvalue) :
+					(int64) DatumGetInt16(c->constvalue);
+
+				m = v < 0 ? (uint64) (-v) : (uint64) v;
+			}
+			for (; m >= 10; m /= 10)
+				n++;
+			*intd = n;
+		}
+		return true;
+	}
+	if (IsA(node, OpExpr) && qs_num_arith(((OpExpr *) node)->opfuncid) &&
+		list_length(((OpExpr *) node)->args) == 2)
+	{
+		OpExpr	   *op = (OpExpr *) node;
+		int			ai,
+					as,
+					bi,
+					bs;
+
+		if (!qs_num_bound(linitial(op->args), &ai, &as) ||
+			!qs_num_bound(lsecond(op->args), &bi, &bs))
+			return false;
+		if (op->opfuncid == F_NUMERIC_MUL)
+		{
+			*intd = ai + bi;
+			*scale = as + bs;
+		}
+		else
+		{
+			*intd = Max(ai, bi) + 1;
+			*scale = Max(as, bs);
+		}
+		return *intd <= QS_NUM_MAX_BOUND && *scale <= QS_NUM_MAX_BOUND;
+	}
+	return false;
+}
+
+/* numeric(p,s) of its argument, as a cast DuckDB gives DECIMAL(p,s) */
+static Node *
+qs_num_wrap(Node *arg, int prec, int scale)
+{
+	int32		typmod = VARHDRSZ + (prec << 16) + scale;
+	List	   *args;
+
+	args = list_make3(arg,
+					  makeConst(INT4OID, -1, InvalidOid, sizeof(int32), Int32GetDatum(typmod), false, true),
+					  makeBoolConst(false, false));
+	return (Node *) makeFuncExpr(F_NUMERIC_NUMERIC_INT4, NUMERICOID, args, InvalidOid, InvalidOid,
+								 COERCE_EXPLICIT_CAST);
+}
+
+/*
+ * The routed statement's arithmetic, rewritten for DuckDB (qs_check_arith
+ * decided it may be routed). Each operand of + - * is cast as the rules above
+ * say. The cast changes no value: a DECIMAL(38,s) holds every DECIMAL(p,s).
+ */
+static Node *
+qs_widen_mutator(Node *node, void *context)
+{
+	if (node == NULL)
+		return NULL;
+	if (IsA(node, Query))
+		return (Node *) query_tree_mutator((Query *) node, qs_widen_mutator, context, 0);
+	if (IsA(node, OpExpr) && qs_num_arith(((OpExpr *) node)->opfuncid) &&
+		list_length(((OpExpr *) node)->args) == 2)
+	{
+		OpExpr	   *orig = (OpExpr *) node;
+		OpExpr	   *op;
+		List	   *args = NIL;
+		ListCell   *la,
+				   *lo;
+		int			intd = 0,
+					scale = 0;
+		bool		wide;
+
+		/* the bound is taken from the original tree: the operands are about to change */
+		wide = qs_num_bound(node, &intd, &scale) && intd + scale > QS_NUM_NARROW_DIGITS;
+		op = (OpExpr *) expression_tree_mutator(node, qs_widen_mutator, context);
+		forboth(la, op->args, lo, orig->args)
+		{
+			Node	   *arg = (Node *) lfirst(la);
+			Node	   *src = (Node *) lfirst(lo);
+			int			digits = qs_num_int_operand(src);
+			int			s = 0;
+
+			if (digits > 0)
+				arg = qs_num_wrap(arg, wide ? QS_NUM_WIDE_DIGITS : digits, 0);
+			else if (wide && qs_num_bound(src, &intd, &s))
+				arg = qs_num_wrap(arg, QS_NUM_WIDE_DIGITS, s);
+			args = lappend(args, arg);
+		}
+		op->args = args;
+		return (Node *) op;
+	}
+	return expression_tree_mutator(node, qs_widen_mutator, context);
+}
+
+/*
+ * Where an overflow may be raised (docs/40, "Exact numeric"). DuckDB never returns a wrong
+ * DECIMAL value: when an operation's result does not fit DECIMAL(38), or a sum's running total
+ * does not, it raises an error (checked for +, *, sum, avg and the 128-bit paths in DuckDB 2.0.1).
+ * PostgreSQL's numeric has no such limit, so the heap answers the statement, and the router answers
+ * it from the heap on a mirror error before any row has been sent (qs_mirror_error_ok). After a
+ * row has been sent the client would see the error, so a risky operation is routed only where no
+ * row can have been sent yet:
+ *
+ *   - its input: WHERE, join quals, group keys and aggregate arguments of a query that aggregates
+ *     or sorts, which consume all their input before the first output row;
+ *   - its output: the target list and HAVING of a query whose output is a sort's output (the sort
+ *     consumes the rows first), or of an aggregate without GROUP BY (one output row, produced after
+ *     all input).
+ *
+ * Anywhere else (a streaming projection, a filter of a plain scan, a subquery, whose rows might have
+ * been sent) the statement is refused. This is the integer rule's counterpart: integer overflow is an
+ * error PostgreSQL raises, which the mirror may skip (tolerate_lost_errors); numeric overflow is an
+ * error only the mirror raises, which the heap answers, so it needs position, not a setting.
+ */
+typedef struct QsRisk
+{
+	QsWalk	   *w;
+	bool		safe;			/* the expression being walked is in a position where no row was sent */
+	bool		top;			/* this level is the statement's own query (not a subquery) */
+} QsRisk;
+
+static bool
+qs_risk_walker(Node *node, void *context)
+{
+	QsRisk	   *r = (QsRisk *) context;
+
+	if (node == NULL)
+		return false;
+	check_stack_depth();
+	if (IsA(node, Query))
+	{
+		QsRisk		inner = {r->w, false, false};
+
+		query_tree_walker((Query *) node, qs_risk_walker, &inner, 0);
+		return false;
+	}
+	if (IsA(node, Aggref))
+	{
+		Aggref	   *a = (Aggref *) node;
+		bool		saved = r->safe;
+		bool		here = r->top && a->agglevelsup == 0;
+
+		/* an aggregate consumes its arguments; it is the statement's own only at this level */
+		if (a->aggfnoid == F_SUM_NUMERIC && !here)
+			qs_add(r->w, "aggregate", "sum(numeric) below a subquery", "its rows may have been sent");
+		r->safe = here;
+		expression_tree_walker(node, qs_risk_walker, context);
+		r->safe = saved;
+		return false;
+	}
+	if (IsA(node, OpExpr) && qs_num_arith(((OpExpr *) node)->opfuncid) && !r->safe)
+		qs_add(r->w, "feature", "numeric arithmetic in a streaming position",
+			   "an overflow would be raised after rows were sent; see docs/40 (Exact numeric)");
+	return expression_tree_walker(node, qs_risk_walker, context);
+}
+
+/*
+ * The statement's own query: its target list and HAVING are output positions, its WHERE and join
+ * quals are input positions, its subqueries are not safe at all (qs_risk_walker).
+ */
+static void
+qs_numeric_positions(Query *q, QsWalk *w)
+{
+	QsRisk		r;
+	bool		input_safe = q->hasAggs || q->sortClause != NIL;
+	bool		output_safe = q->sortClause != NIL || (q->hasAggs && q->groupClause == NIL);
+	ListCell   *lc;
+
+	r.w = w;
+	r.top = true;
+	r.safe = output_safe;
+	foreach(lc, q->targetList)
+		qs_risk_walker((Node *) lfirst_node(TargetEntry, lc)->expr, &r);
+	r.safe = output_safe;
+	qs_risk_walker(q->havingQual, &r);
+	/* the join tree: WHERE and each join's quals; the RTEs' subqueries are walked as nested queries */
+	r.safe = input_safe;
+	qs_risk_walker((Node *) q->jointree, &r);
+	foreach(lc, q->rtable)
+	{
+		RangeTblEntry *rte = lfirst_node(RangeTblEntry, lc);
+
+		if (rte->rtekind == RTE_SUBQUERY)
+			qs_risk_walker((Node *) rte->subquery, &r);
+	}
+	foreach(lc, q->cteList)
+		qs_risk_walker(((CommonTableExpr *) lfirst(lc))->ctequery, &r);
 }
 
 /* CASE, COALESCE, GREATEST/LEAST: values of several scales in one column */
@@ -3414,6 +4109,9 @@ qs_expr_walker(Node *node, void *context)
 				Param	   *p = (Param *) node;
 
 				qs_check_type(w, p->paramtype, "parameter");
+				/* a bound character value may carry trailing blanks the engine would keep */
+				if (p->paramtype == BPCHAROID)
+					qs_add(w, "parameter", "character parameter", "its value may have trailing blanks");
 				if (p->paramkind == PARAM_EXTERN)
 				{
 					w->has_extern_param = true;
@@ -3431,6 +4129,8 @@ qs_expr_walker(Node *node, void *context)
 				qs_check_oper(w, op->opno, op->inputcollid);
 				if (op->opretset)
 					qs_add(w, "feature", "srf", NULL);
+				if (e && e->zone_cast)
+					qs_check_zone_cast(w, "operator", format_operator_extended(op->opno, FORMAT_OPERATOR_FORCE_QUALIFY));
 				if (e && e->cmp)
 				{
 					ListCell   *la;
@@ -3445,11 +4145,40 @@ qs_expr_walker(Node *node, void *context)
 						Node	   *arg = (Node *) lfirst(la);
 
 						if (IsA(arg, Const))
+						{
 							qs_check_type(w, ((Const *) arg)->consttype, "constant");
+							qs_check_char_const(w, (Const *) arg);
+						}
 						else if (IsA(arg, FuncExpr) && ((FuncExpr *) arg)->funcformat == COERCE_IMPLICIT_CAST &&
 								 (e = qs_allow_lookup(QA_FUNC, ((FuncExpr *) arg)->funcid, InvalidOid)) != NULL &&
 								 e->cmp_only)
 							qs_expr_walker((Node *) ((FuncExpr *) arg)->args, w);
+						else
+							qs_expr_walker(arg, w);
+					}
+					return false;
+				}
+				if (qs_num_arith(op->opfuncid) && list_length(op->args) == 2)
+				{
+					ListCell   *la;
+
+					/*
+					 * The scale of each result is the PostgreSQL one (qs_widen_mutator casts the operands so).
+					 * Whether the value fits DuckDB's DECIMAL(38) is not decided here: DuckDB raises an error
+					 * when it does not (qs_numeric_positions says where such an error is allowed). An integer
+					 * operand is exact here: the router casts it to its own DECIMAL(p,0).
+					 */
+					foreach(la, op->args)
+					{
+						Node	   *arg = (Node *) lfirst(la);
+
+						if (qs_num_int_operand(arg) > 0)
+						{
+							FuncExpr   *f = (FuncExpr *) arg;
+
+							qs_check_func(w, QA_FUNC, f->funcid, f->inputcollid);
+							qs_expr_walker((Node *) f->args, w);
+						}
 						else
 							qs_expr_walker(arg, w);
 					}
@@ -3491,9 +4220,18 @@ qs_expr_walker(Node *node, void *context)
 				qs_check_func(w, QA_FUNC, f->funcid, f->inputcollid);
 				if (e && e->zone)
 					qs_check_zone(w, f, format_procedure_extended(f->funcid, FORMAT_PROC_FORCE_QUALIFY));
+				if (e && e->bucket)
+				{
+					w->bucket_used = true;
+					qs_check_bucket(w, f, format_procedure_extended(f->funcid, FORMAT_PROC_FORCE_QUALIFY));
+				}
+				if (e && e->zone_cast)
+					qs_check_zone_cast(w, "function", format_procedure_extended(f->funcid, FORMAT_PROC_FORCE_QUALIFY));
 				if (e && e->cmp_only)
 					qs_add(w, "function", format_procedure_extended(f->funcid, FORMAT_PROC_FORCE_QUALIFY),
 						   "exact only as the operand of a comparison");
+				if (e && e->constpos)
+					qs_check_positions(w, f, format_procedure_extended(f->funcid, FORMAT_PROC_FORCE_QUALIFY));
 				if (f->funcretset)
 					qs_add(w, "feature", "srf", NULL);
 				if (f->funcvariadic)
@@ -3505,6 +4243,9 @@ qs_expr_walker(Node *node, void *context)
 				Aggref	   *a = (Aggref *) node;
 
 				qs_check_func(w, QA_AGG, a->aggfnoid, a->inputcollid);
+				/* array_agg(char(n)) holds padded elements: the engine's would be trimmed */
+				if (get_element_type(a->aggtype) == BPCHAROID)
+					qs_add(w, "aggregate", "array of character", "the elements would lose their padding");
 				if (a->aggkind != AGGKIND_NORMAL)
 					qs_add(w, "feature", "ordered_set_agg", NULL);
 				if (a->aggvariadic)
@@ -3594,6 +4335,8 @@ qs_expr_walker(Node *node, void *context)
 				}
 				forboth(lg, s->colTypes, lcoll, s->colTypmods)
 				{
+					if (lfirst_oid(lg) == BPCHAROID)
+						qs_add(w, "set operation column", "character", "the output of a set operation would lose the padding of char(n)");
 					qs_check_type(w, lfirst_oid(lg), "set operation column");
 					qs_check_merge(w, lfirst_oid(lg), lfirst_int(lcoll), "set operation");
 				}
@@ -3795,12 +4538,26 @@ qs_analyse(Query *q, QsWalk *w)
 	PG_TRY();
 	{
 		qs_walk_query(q, w);
+		qs_numeric_positions(q, w);
 		foreach(lc, q->targetList)
 		{
 			TargetEntry *tle = lfirst_node(TargetEntry, lc);
 
 			if (!tle->resjunk)
-				qs_check_type(w, exprType((Node *) tle->expr), "output column");
+			{
+				Oid			typid = exprType((Node *) tle->expr);
+
+				qs_check_type(w, typid, "output column");
+				/*
+				 * A character value is returned padded to its length, which only a column of a
+				 * declared char(n) carries: its trimmed engine value is padded back to that length on
+				 * the way out. Any other character output (a CASE, a constant, an expression with no
+				 * length) would come back trimmed where PostgreSQL pads it.
+				 */
+				if (typid == BPCHAROID &&
+					!(IsA(tle->expr, Var) && exprTypmod((Node *) tle->expr) >= 0))
+					qs_add(w, "output column", "character", "returned padded: only a char(n) column of the query is");
+			}
 		}
 	}
 	PG_CATCH();
@@ -4862,10 +5619,13 @@ qs_trim_walker(Node *node, void *context)
  * columns the statement reads are copied and kept (renumbered, with the Vars that read them): pg_duckdb
  * writes this subquery into DuckDB's SQL each time the statement runs, and DuckDB binds all of it,
  * so a thousand-column table cost milliseconds per statement. A statement that reads no column
- * (count(*)) keeps the first. Any other shape, or a whole-row reference, takes the whole subquery.
+ * (count(*)) keeps the first. A table with join-domain companions is trimmed too, unless the statement
+ * uses their rewrite (the companions are referenced by position there). A statement with a JOIN keeps the
+ * whole subquery: its joinaliasvars name every column of each input (see qs_mirror_subquery). Any other
+ * shape, or a whole-row reference, takes the whole subquery.
  */
 static Query *
-qs_mirror_subquery(QsMirror *m, Query *q, int rti, RangeTblEntry *rte)
+qs_mirror_subquery(QsMirror *m, Query *q, int rti, RangeTblEntry *rte, bool companions)
 {
 	Query	   *sq = m->subquery;
 	QsTrim		t;
@@ -4877,7 +5637,15 @@ qs_mirror_subquery(QsMirror *m, Query *q, int rti, RangeTblEntry *rte)
 	int			idx = 0;
 	int			n = 0;
 
-	if (m->joins != NIL || sq->targetList == NIL || list_length(sq->targetList) != m->natts ||
+	/*
+	 * The join-domain companions follow the heap's columns in the subquery. The rewrite of a join
+	 * compares them by their position in it (qs_join_apply), and the statements that use the rewrite
+	 * keep the subquery whole. Otherwise they are not referenced, and the subquery is trimmed to the
+	 * heap's columns like any other.
+	 */
+	if (m->joins != NIL && companions)
+		return qs_whole_subquery(sq);
+	if (sq->targetList == NIL || list_length(sq->targetList) != m->natts + list_length(m->joins) ||
 		sq->distinctClause != NIL || sq->groupClause != NIL || sq->havingQual != NULL ||
 		sq->sortClause != NIL || sq->limitCount != NULL || sq->limitOffset != NULL ||
 		sq->setOperations != NULL || sq->hasAggs || sq->hasWindowFuncs || sq->hasTargetSRFs ||
@@ -4887,8 +5655,9 @@ qs_mirror_subquery(QsMirror *m, Query *q, int rti, RangeTblEntry *rte)
 		return qs_whole_subquery(sq);
 
 	/*
-	 * A join of the statement names its inputs' columns by number (joinleftcols, joinrightcols,
-	 * joinaliasvars): a statement with a join keeps the whole subquery, so none of them is renumbered.
+	 * A join of the statement names its inputs' columns by number (joinleftcols, joinrightcols), and
+	 * its joinaliasvars carry one Var for every column of each input, used or not: a join keeps the
+	 * whole subquery, so none of them is renumbered and no column is judged unread by the walk.
 	 */
 	foreach(lc, q->rtable)
 	{
@@ -4922,7 +5691,8 @@ qs_mirror_subquery(QsMirror *m, Query *q, int rti, RangeTblEntry *rte)
 		TargetEntry *tle = lfirst_node(TargetEntry, lc);
 
 		idx++;
-		if (map[idx] > 0)
+		/* the companions (after the heap's columns) are not in the map: they are not copied */
+		if (idx <= m->natts && map[idx] > 0)
 		{
 			TargetEntry *ne = copyObject(tle);
 
@@ -4970,19 +5740,16 @@ qs_subst_query(Query *q, QsSubst *s)
 				return;
 			}
 			rte->rtekind = RTE_SUBQUERY;
-			rte->subquery = qs_mirror_subquery(m, q, rti, rte);
+			rte->subquery = qs_mirror_subquery(m, q, rti, rte, s->companions);
 			/*
 			 * The companions follow the heap's columns in the subquery, so they
 			 * are named after them here: whatever reads the alias list by
 			 * position (EXPLAIN's deparse) then finds every column the join
 			 * rewrite refers to. Anything else and the statement stays on the heap.
+			 * Without the rewrite the subquery has the heap's columns only
+			 * (qs_mirror_subquery).
 			 */
-			if (m->joins != NIL && !s->companions)
-			{
-				/* nothing in this statement joins on them: the subquery is the heap's columns, as before */
-				rte->subquery->targetList = list_truncate(rte->subquery->targetList, m->natts);
-			}
-			else if (m->joins != NIL)
+			if (m->joins != NIL && s->companions)
 			{
 				ListCell   *lj;
 
@@ -5095,6 +5862,7 @@ typedef enum
 {
 	QCONV_COPY,
 	QCONV_NUMERIC_INT8,
+	QCONV_PAD_CHAR,				/* char(n): the engine's trimmed text, padded back to n on the way out */
 	QCONV_MIRROR_TYPE,			/* allow_unsafe: the mirror's own type; no heap fallback */
 } QsConv;
 
@@ -5106,6 +5874,8 @@ typedef struct QsScanState
 	CustomScanState css;
 	int			join_keys;		/* join keys rewritten to companions in the mirror statement */
 	int			zone_flags;		/* QS_ZONE_*: the statement depends on the session TimeZone */
+	char	   *fold_zone;		/* the TimeZone a folded time value was made in ("": none; qs_fold_check) */
+	char	   *fold_xact;		/* the transaction a folded now() was read in ("": none) */
 	PlanState  *mirror_ps;
 	PlanState  *heap_ps;
 	Plan	   *mirror_plan;
@@ -5249,6 +6019,12 @@ qs_combine(PlannedStmt *heap, PlannedStmt *mirror, uint64 queryid, const char *r
 		}
 		else if (ht == INT8OID && mt == NUMERICOID)
 			conv = QCONV_NUMERIC_INT8;
+		else if (ht == BPCHAROID && mt == TEXTOID && hm >= 0)
+			/* the engine's trimmed value; the heap's column is padded to hm - VARHDRSZ */
+			conv = QCONV_PAD_CHAR;
+		else if (ht == VARCHAROID && mt == TEXTOID)
+			/* the same bytes: a varchar is text without a length check the heap already made */
+			conv = QCONV_COPY;
 		else if (lenient)
 		{
 			conv = QCONV_MIRROR_TYPE;
@@ -5348,6 +6124,9 @@ qs_combine(PlannedStmt *heap, PlannedStmt *mirror, uint64 queryid, const char *r
 	cs->custom_private = lappend(cs->custom_private, qs_join_used_now);
 	/* eighth: what the statement depends on in the session TimeZone (QS_ZONE_*) */
 	cs->custom_private = lappend(cs->custom_private, makeInteger(qs_zone_flags_now));
+	/* ninth and tenth: the TimeZone and the transaction a folded time value was made in ("" if none; qs_fold_check) */
+	cs->custom_private = lappend(cs->custom_private, makeString(qs_fold_zone_now ? pstrdup(qs_fold_zone_now) : pstrdup("")));
+	cs->custom_private = lappend(cs->custom_private, makeString(qs_fold_xact_now ? pstrdup(qs_fold_xact_now) : pstrdup("")));
 	cs->methods = &qs_scan_methods;
 
 	heap->planTree = (Plan *) cs;
@@ -5513,6 +6292,11 @@ qs_convert(QsScanState *st, TupleTableSlot *child, TupleTableSlot *slot, bool fr
 		slot->tts_values[i] = child->tts_values[src];
 		if (from_mirror && st->conv[i] == QCONV_NUMERIC_INT8 && !slot->tts_isnull[i])
 			slot->tts_values[i] = DirectFunctionCall1(numeric_int8, slot->tts_values[i]);
+		if (from_mirror && st->conv[i] == QCONV_PAD_CHAR && !slot->tts_isnull[i])
+			slot->tts_values[i] = DirectFunctionCall3(bpcharin,
+													  CStringGetDatum(TextDatumGetCString(slot->tts_values[i])),
+													  ObjectIdGetDatum(InvalidOid),
+													  Int32GetDatum(TupleDescAttr(slot->tts_tupleDescriptor, i)->atttypmod));
 	}
 	ExecStoreVirtualTuple(slot);
 }
@@ -5794,6 +6578,8 @@ qs_begin_scan(CustomScanState *node, EState *estate, int eflags)
 	st->join_keys = list_length(cs->custom_private) > 5 ? intVal(list_nth(cs->custom_private, 5)) : 0;
 	st->zone_flags = list_length(cs->custom_private) > 7 ? intVal(list_nth(cs->custom_private, 7)) : 0;
 	st->queryid = strtou64(strVal(lfourth(cs->custom_private)), NULL, 10);
+	st->fold_zone = list_length(cs->custom_private) > 8 ? strVal(list_nth(cs->custom_private, 8)) : "";
+	st->fold_xact = list_length(cs->custom_private) > 9 ? strVal(list_nth(cs->custom_private, 9)) : "";
 	st->side = 0;
 
 	/* the heap side is initialised first: it is the one that must always work */
@@ -5909,6 +6695,25 @@ qs_begin_scan(CustomScanState *node, EState *estate, int eflags)
 					 errdetail("%s", qs_attach_problem)));
 		qs_to_heap(st, QR_LAKE_NOT_ATTACHED, qs_attach_problem);
 		return;
+	}
+	if (st->fold_zone[0] != '\0' || st->fold_xact[0] != '\0')
+	{
+		char		fwhy[QS_DETAIL_LEN];
+
+		/*
+		 * A time value was folded at plan time (qs_fold_query). A plan that is kept runs in later
+		 * transactions and sessions; then the heap computes the value, as it would have.
+		 */
+		if (!qs_fold_check(st->fold_zone, st->fold_xact, fwhy, sizeof(fwhy)))
+		{
+			if (!st->can_fallback)
+				ereport(ERROR,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("a plan made with quicksilver.allow_unsafe cannot be answered from the heap"),
+						 errdetail("%s", fwhy)));
+			qs_to_heap(st, QR_FOLDED_TIME, fwhy);
+			return;
+		}
 	}
 	if (st->zone_flags != 0)
 	{
@@ -6385,6 +7190,241 @@ qs_rels_walker(Node *node, void *context)
 	return expression_tree_walker(node, qs_rels_walker, context);
 }
 
+/* ================================================================ folding of time values */
+
+/*
+ * A date, timestamp or timestamptz expression whose operands are all constants is evaluated here,
+ * by PostgreSQL's own evaluator, and the mirror is given the value as a constant. DuckDB then
+ * never computes it, which is what the walk needs: "now() - interval '90 days'" is not an operator
+ * the allowlist can prove for a column, but its value is one PostgreSQL gives.
+ *
+ * Immutable functions and operators give the same value wherever and whenever they run. A stable
+ * one is folded only when it is named in qs_fold_proc_names (the time functions, their zone
+ * dependent casts and interval arithmetic) or is one of the SQL time functions (CURRENT_TIMESTAMP
+ * and the others): its value depends on the session TimeZone, and the transaction start for the
+ * ones that read the clock. Those plans are kept with the zone and the transaction they were
+ * folded in (qs_fold_stamp), and the routed plan runs only there (qs_fold_check); anywhere else the
+ * heap computes the value itself. Nothing else is folded.
+ *
+ * Only results of type date, timestamp and timestamptz are folded. An error (a value out of range)
+ * leaves the expression as it was, and the walk then refuses it, as it refuses any other. A
+ * cancellation is not an error to swallow.
+ */
+#define QS_FOLD_CLOCK	1		/* the value depends on the transaction start (now(), CURRENT_TIMESTAMP ...) */
+#define QS_FOLD_ZONE	2		/* the value depends on the session TimeZone */
+
+static const char *const qs_fold_proc_names[] = {
+	"now()",
+	"transaction_timestamp()",
+	"timestamptz(date)",
+	"date(timestamp with time zone)",
+	"timestamptz(timestamp without time zone)",
+	"timestamptz_pl_interval(timestamp with time zone,interval)",
+	"timestamptz_mi_interval(timestamp with time zone,interval)",
+};
+#define QS_FOLD_CLOCK_PROCS	2	/* the first two entries read the transaction start */
+static Oid	qs_fold_procs[lengthof(qs_fold_proc_names)];
+static bool qs_fold_procs_ready = false;
+static int	qs_fold_seen = 0;	/* QS_FOLD_* of the folds made by the current decision */
+
+/* the index of a stable function in qs_fold_proc_names, or -1 */
+static int
+qs_fold_stable_index(Oid funcid)
+{
+	size_t		i;
+
+	if (!qs_fold_procs_ready)
+	{
+		for (i = 0; i < lengthof(qs_fold_proc_names); i++)
+			qs_fold_procs[i] = qs_resolve(F_TO_REGPROCEDURE, qs_fold_proc_names[i]);
+		qs_fold_procs_ready = true;
+	}
+	for (i = 0; i < lengthof(qs_fold_proc_names); i++)
+		if (OidIsValid(qs_fold_procs[i]) && qs_fold_procs[i] == funcid)
+			return (int) i;
+	return -1;
+}
+
+/* the SQL time functions that are stable (zone and clock); the rest (CURRENT_USER ...) are not folded */
+static bool
+qs_fold_sqlvalue_ok(SQLValueFunctionOp op)
+{
+	switch (op)
+	{
+		case SVFOP_CURRENT_DATE:
+		case SVFOP_CURRENT_TIME:
+		case SVFOP_CURRENT_TIME_N:
+		case SVFOP_CURRENT_TIMESTAMP:
+		case SVFOP_CURRENT_TIMESTAMP_N:
+		case SVFOP_LOCALTIME:
+		case SVFOP_LOCALTIME_N:
+		case SVFOP_LOCALTIMESTAMP:
+		case SVFOP_LOCALTIMESTAMP_N:
+			return true;
+		default:
+			return false;
+	}
+}
+
+static bool
+qs_all_const(List *args)
+{
+	ListCell   *lc;
+
+	foreach(lc, args)
+		if (!IsA(lfirst(lc), Const))
+			return false;
+	return true;
+}
+
+static bool
+qs_fold_type_ok(Oid typid)
+{
+	return typid == DATEOID || typid == TIMESTAMPOID || typid == TIMESTAMPTZOID;
+}
+
+static Node *
+qs_fold_mutator(Node *node, void *context)
+{
+	Node	   *out;
+	Oid			funcid = InvalidOid;
+	int			flags = 0;
+	MemoryContext old = CurrentMemoryContext;
+	Node	   *volatile folded = NULL;
+	volatile bool failed = false;
+
+	if (node == NULL)
+		return NULL;
+	if (IsA(node, Query))
+		return (Node *) query_tree_mutator((Query *) node, qs_fold_mutator, context, 0);
+
+	/* the arguments first: a folded argument is a Const */
+	out = expression_tree_mutator(node, qs_fold_mutator, context);
+
+	if (IsA(out, OpExpr))
+	{
+		OpExpr	   *op = (OpExpr *) out;
+
+		if (op->opretset || !qs_all_const(op->args))
+			return out;
+		funcid = get_opcode(op->opno);
+	}
+	else if (IsA(out, FuncExpr))
+	{
+		FuncExpr   *f = (FuncExpr *) out;
+
+		if (f->funcretset || f->funcvariadic || !qs_all_const(f->args))
+			return out;
+		funcid = f->funcid;
+	}
+	else if (IsA(out, SQLValueFunction))
+	{
+		if (!qs_fold_sqlvalue_ok(((SQLValueFunction *) out)->op))
+			return out;
+		flags = QS_FOLD_CLOCK | QS_FOLD_ZONE;
+	}
+	else
+		return out;
+
+	if (!qs_fold_type_ok(exprType(out)))
+		return out;
+	if (OidIsValid(funcid) && get_func_prokind(funcid) == PROKIND_FUNCTION)
+	{
+		char		vol = func_volatile(funcid);
+		int			idx;
+
+		if (vol == PROVOLATILE_STABLE)
+		{
+			idx = qs_fold_stable_index(funcid);
+			if (idx < 0)
+				return out;
+			flags |= QS_FOLD_ZONE;
+			if (idx < QS_FOLD_CLOCK_PROCS)
+				flags |= QS_FOLD_CLOCK;
+		}
+		else if (vol != PROVOLATILE_IMMUTABLE)
+			return out;
+	}
+	else if (!IsA(out, SQLValueFunction))
+		return out;
+
+	PG_TRY();
+	{
+		Expr	   *e = evaluate_expr((Expr *) out, exprType(out), exprTypmod(out), exprCollation(out));
+
+		if (e != NULL && IsA(e, Const))
+			folded = (Node *) e;
+	}
+	PG_CATCH();
+	{
+		ErrorData  *ed;
+
+		MemoryContextSwitchTo(old);
+		ed = CopyErrorData();
+		if (qs_must_rethrow(ed->sqlerrcode))
+			qs_rethrow(ed);
+		FlushErrorState();
+		failed = true;
+	}
+	PG_END_TRY();
+
+	if (failed || folded == NULL)
+		return out;
+	qs_fold_seen |= flags;
+	return (Node *) folded;
+}
+
+/*
+ * Folds the time expressions of a statement the router is about to decide on (a copy: the planner
+ * has its own). Returns the folded copy.
+ */
+static Query *
+qs_fold_query(Query *q)
+{
+	qs_fold_seen = 0;
+	return (Query *) qs_fold_mutator((Node *) q, NULL);
+}
+
+/* what the decision folded, as the plan must be checked against it when it runs (qs_fold_check) */
+static void
+qs_fold_stamp(void)
+{
+	const char *zone = GetConfigOption("TimeZone", true, false);
+
+	qs_fold_zone_now = (qs_fold_seen & QS_FOLD_ZONE) && zone != NULL ? pstrdup(zone) : NULL;
+	qs_fold_xact_now = (qs_fold_seen & QS_FOLD_CLOCK) ?
+		psprintf(INT64_FORMAT ":%u", (int64) GetCurrentTransactionStartTimestamp(), MyProc->vxid.lxid) : NULL;
+}
+
+/*
+ * A plan whose folded values were made in another transaction or another TimeZone is not run: the
+ * heap computes them. Returns true if the plan may run.
+ */
+static bool
+qs_fold_check(const char *zone_then, const char *xact_then, char *why, size_t whylen)
+{
+	const char *zone_now = GetConfigOption("TimeZone", true, false);
+
+	if (zone_then[0] != '\0' && (zone_now == NULL || strcmp(zone_then, zone_now) != 0))
+	{
+		snprintf(why, whylen, "folded in time zone \"%s\", the session's is \"%s\"", zone_then,
+				 zone_now ? zone_now : "?");
+		return false;
+	}
+	if (xact_then[0] != '\0')
+	{
+		char	   *xact_now = psprintf(INT64_FORMAT ":%u", (int64) GetCurrentTransactionStartTimestamp(),
+										MyProc->vxid.lxid);
+
+		if (strcmp(xact_then, xact_now) != 0)
+		{
+			snprintf(why, whylen, "folded in another transaction (now() was read there)");
+			return false;
+		}
+	}
+	return true;
+}
+
 static PlannedStmt *
 qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOptions,
 		  ParamListInfo boundParams, bool any_other)
@@ -6417,6 +7457,12 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 	detail[0] = '\0';
 	memset(&qs_work, 0, sizeof(qs_work));
 	qs_cost(heap, &cost);
+	/*
+	 * The time expressions this decision can see as values: a copy, folded (qs_fold_query). The
+	 * heap plan is the planner's own and is not touched.
+	 */
+	orig = qs_fold_query(orig);
+	qs_fold_stamp();
 
 #define QS_HEAP(reason, det, constructs) \
 	do { qs_record(queryid, false, (reason), (det), (constructs), heap->planTree->total_cost, cost.rows); return NULL; } while (0)
@@ -6676,6 +7722,8 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 				 bname ? bname : "?");
 		QS_HEAP(QR_NOT_MIRRORED, detail, NIL);
 	}
+	if (!subst.failed && w.bucket_used)
+		mq = (Query *) qs_bucket_mutator((Node *) mq, NULL);
 	if (!subst.failed && join_cands != NIL)
 		join_rewrites = qs_join_apply(join_cands, &join_used);
 	if (!subst.failed && w.has_extern_param)
@@ -6687,6 +7735,8 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 			return NULL;
 		QS_HEAP(QR_REGISTRY_CHANGED, NULL, NIL);
 	}
+	/* the arithmetic the mirror computes exactly (qs_widen_mutator): the statement is routed as rewritten */
+	mq = (Query *) qs_widen_mutator((Node *) mq, NULL);
 	qs_relids_walker((Node *) mq, &mirror_relids);
 	/*
 	 * The views are dependencies of the plan too: the walk above does not see them any more
@@ -6701,7 +7751,8 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 	}
 	qs_join_keys_now = join_rewrites;
 	qs_join_used_now = join_used;
-	qs_zone_flags_now = (w.zone_used ? QS_ZONE_USED : 0) | (w.zone_hour ? QS_ZONE_HOUR : 0);
+	qs_zone_flags_now = (w.zone_used ? QS_ZONE_USED : 0) | (w.zone_hour ? QS_ZONE_HOUR : 0) |
+		(w.zone_cast ? QS_ZONE_CAST : 0);
 	foreach(lc, w.mirrors)
 		heap_relids = lappend_oid(heap_relids, ((QsMirror *) lfirst(lc))->heap);
 
@@ -7485,7 +8536,7 @@ qs_check_impl(PG_FUNCTION_ARGS)
 		if (list_length(rewritten) != 1)
 			qs_add(&w, "feature", "not_select", "rewrites to several statements");
 		else
-			qs_analyse(linitial_node(Query, rewritten), &w);
+			qs_analyse(qs_fold_query(linitial_node(Query, rewritten)), &w);
 	}
 	foreach(lc, w.constructs)
 	{

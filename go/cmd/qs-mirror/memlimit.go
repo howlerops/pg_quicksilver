@@ -24,11 +24,22 @@ import (
 )
 
 const (
-	// bytesPerTickChange is the sizing rule: one row-change in a tick costs
-	// about 12 KB of heap at peak once it is decoded, applied and freed.
-	bytesPerTickChange = 12_000
-	minDefaultTick     = 5_000
-	maxDefaultTick     = 250_000
+	// bytesPerQueuedChange is the sizing rule: the live heap one row-change
+	// costs while it is held, used for the worst case of changes in flight.
+	// It is an estimate, not a measurement of a full queue: at 1 GiB the pump's
+	// queue never held more than one tick (the pending-changes gauge peaked at
+	// one tick), so what the measurements show is the cost of a tick. Peak
+	// anonymous memory during a catch-up tracked the tick size: about 735 MB at
+	// 71,582 changes a tick and 457 MB at 30,678, which is roughly 8 to 10 KB of
+	// apply memory per change in a tick. The tick size is therefore what the
+	// limit has to bound, and the queue caps are kept in proportion to it.
+	bytesPerQueuedChange = 2_000
+	// queuedTicks is the worst case in ticks of changes held at once: the pump
+	// holds up to 4 ticks (maxPendingChanges), the stream two buffers of one
+	// tick each (maxStreamBufferedChanges), and the tick being applied one more.
+	queuedTicks    = 7
+	minDefaultTick = 5_000
+	maxDefaultTick = 250_000
 	// gcShareOfLimit is the GOMEMLIMIT set when the operator has not set one,
 	// as a fraction of the cgroup limit: the rest is for the stacks, the
 	// mapped key index and the page cache the kernel charges to the cgroup.
@@ -150,7 +161,9 @@ func defaultTickChanges(limit int64) int64 {
 	if limit <= 0 {
 		return maxDefaultTick
 	}
-	n := limit / bytesPerTickChange
+	// The worst case of changes held at once is queuedTicks x one tick, so one
+	// tick is half the limit divided by that many queued changes.
+	n := limit / 2 / (queuedTicks * bytesPerQueuedChange)
 	if n < minDefaultTick {
 		return minDefaultTick
 	}

@@ -1,0 +1,8 @@
+d1_pipeline_by_stage_team.sql rows_lines=26 secs=.103868794
+d2_won_revenue_monthly.sql rows_lines=55 secs=.194110164
+d3_activities_per_rep_week.sql rows_lines=131 secs=.411571109
+d4_accounts_industry_tier.sql rows_lines=41 secs=.691703799
+d5_top_accounts_activity_90d.sql rows_lines=51 secs=.848326032
+d6_lead_score_distribution.sql rows_lines=61 secs=.125834083
+d7_stage_conversion.sql rows_lines=7 secs=1.069846343
+d8_stale_contacts_by_owner.sql rows_lines=11 secs=.149806751

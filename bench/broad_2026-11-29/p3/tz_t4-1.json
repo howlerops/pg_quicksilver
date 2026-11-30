@@ -1,0 +1,190 @@
+{
+ "refs": {
+  "America/New_York": {
+   "rows": 25,
+   "md5": "a8b7218148bad3f106c80f2565b0cf6d"
+  },
+  "Asia/Kathmandu": {
+   "rows": 25,
+   "md5": "a2f41c8dcf2b3e0882d58330fdb51c2e"
+  }
+ },
+ "results": {
+  "B0_reference_tz|t=4|tz=America/New_York": {
+   "min": 478.62316200007626,
+   "median": 524.2777990001741,
+   "raw": [
+    540.3009830001793,
+    478.62316200007626,
+    496.645271000034,
+    495.0804479999533,
+    524.2777990001741,
+    565.4886309998801,
+    533.6436239999784
+   ],
+   "sql": "SELECT date_trunc('month', created_at) m, sum(amount), count(*) FROM lake.public.orders GROUP BY 1",
+   "tz": "America/New_York",
+   "threads": 4,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a8b7218148bad3f106c80f2565b0cf6d"
+   },
+   "note": ""
+  },
+  "C1_15min_two_stage|t=4|tz=America/New_York": {
+   "min": 73.68571999995766,
+   "median": 75.30758199982301,
+   "raw": [
+    77.70154299987553,
+    76.30924999966737,
+    76.17009299974598,
+    75.30758199982301,
+    73.68571999995766,
+    75.25815400003921,
+    74.41835400004493
+   ],
+   "sql": "SELECT date_trunc('month', make_timestamptz(q * 900000000)) m, sum(s), sum(n) FROM (SELECT epoch_us(created_at) // 900000000 AS q, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1) GROUP BY 1",
+   "tz": "America/New_York",
+   "threads": 4,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a8b7218148bad3f106c80f2565b0cf6d"
+   },
+   "note": ""
+  },
+  "B0_reference_tz|t=4|tz=Asia/Kathmandu": {
+   "min": 344.42643200009115,
+   "median": 347.16945699983626,
+   "raw": [
+    344.90228200002093,
+    365.2433109996309,
+    347.16945699983626,
+    344.42643200009115,
+    345.47606800015274,
+    349.46937400036404,
+    360.6518720002896
+   ],
+   "sql": "SELECT date_trunc('month', created_at) m, sum(amount), count(*) FROM lake.public.orders GROUP BY 1",
+   "tz": "Asia/Kathmandu",
+   "threads": 4,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a2f41c8dcf2b3e0882d58330fdb51c2e"
+   },
+   "note": ""
+  },
+  "C1_15min_two_stage|t=4|tz=Asia/Kathmandu": {
+   "min": 74.13092800015875,
+   "median": 78.62552999995387,
+   "raw": [
+    80.02258499982418,
+    81.15047999990566,
+    82.38935800000036,
+    78.62552999995387,
+    76.3829990000886,
+    74.55709000032584,
+    74.13092800015875
+   ],
+   "sql": "SELECT date_trunc('month', make_timestamptz(q * 900000000)) m, sum(s), sum(n) FROM (SELECT epoch_us(created_at) // 900000000 AS q, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1) GROUP BY 1",
+   "tz": "Asia/Kathmandu",
+   "threads": 4,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a2f41c8dcf2b3e0882d58330fdb51c2e"
+   },
+   "note": ""
+  },
+  "B0_reference_tz|t=1|tz=America/New_York": {
+   "min": 1822.982527000022,
+   "median": 1965.0067140000829,
+   "raw": [
+    2074.2334199999277,
+    1964.0642530002879,
+    1964.1937679998591,
+    2003.6925720000909,
+    2069.150314000126,
+    1965.0067140000829,
+    1822.982527000022
+   ],
+   "sql": "SELECT date_trunc('month', created_at) m, sum(amount), count(*) FROM lake.public.orders GROUP BY 1",
+   "tz": "America/New_York",
+   "threads": 1,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a8b7218148bad3f106c80f2565b0cf6d"
+   },
+   "note": ""
+  },
+  "C1_15min_two_stage|t=1|tz=America/New_York": {
+   "min": 223.9546949999749,
+   "median": 225.30711099989276,
+   "raw": [
+    225.64581000006,
+    225.1498810001067,
+    226.0339730000851,
+    225.1826000001529,
+    225.30711099989276,
+    226.18109799986996,
+    223.9546949999749
+   ],
+   "sql": "SELECT date_trunc('month', make_timestamptz(q * 900000000)) m, sum(s), sum(n) FROM (SELECT epoch_us(created_at) // 900000000 AS q, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1) GROUP BY 1",
+   "tz": "America/New_York",
+   "threads": 1,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a8b7218148bad3f106c80f2565b0cf6d"
+   },
+   "note": ""
+  },
+  "B0_reference_tz|t=1|tz=Asia/Kathmandu": {
+   "min": 1256.854482000108,
+   "median": 1278.9027650001117,
+   "raw": [
+    1286.8674579999606,
+    1276.0181759999796,
+    1265.3124880002906,
+    1256.854482000108,
+    1278.9027650001117,
+    1342.789657999674,
+    1279.2845939998188
+   ],
+   "sql": "SELECT date_trunc('month', created_at) m, sum(amount), count(*) FROM lake.public.orders GROUP BY 1",
+   "tz": "Asia/Kathmandu",
+   "threads": 1,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a2f41c8dcf2b3e0882d58330fdb51c2e"
+   },
+   "note": ""
+  },
+  "C1_15min_two_stage|t=1|tz=Asia/Kathmandu": {
+   "min": 222.04874500039296,
+   "median": 223.51771700004974,
+   "raw": [
+    229.0759480001725,
+    228.46658500020567,
+    222.76150099969527,
+    225.13288400023157,
+    222.04874500039296,
+    223.51771700004974,
+    222.9494110001724
+   ],
+   "sql": "SELECT date_trunc('month', make_timestamptz(q * 900000000)) m, sum(s), sum(n) FROM (SELECT epoch_us(created_at) // 900000000 AS q, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1) GROUP BY 1",
+   "tz": "Asia/Kathmandu",
+   "threads": 1,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a2f41c8dcf2b3e0882d58330fdb51c2e"
+   },
+   "note": ""
+  }
+ }
+}

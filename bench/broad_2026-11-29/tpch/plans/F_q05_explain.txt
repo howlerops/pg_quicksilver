@@ -1,0 +1,37 @@
+Sort  (cost=107391.07..107391.13 rows=25 width=58)
+  Sort Key: (sum((lineitem.l_extendedprice * ('1'::numeric - lineitem.l_discount)))) DESC
+  ->  Finalize GroupAggregate  (cost=107346.69..107390.49 rows=25 width=58)
+        Group Key: nation.n_name
+        ->  Gather Merge  (cost=107346.69..107389.80 rows=50 width=58)
+              Workers Planned: 2
+              ->  Partial GroupAggregate  (cost=106346.67..106384.00 rows=25 width=58)
+                    Group Key: nation.n_name
+                    ->  Sort  (cost=106346.67..106354.07 rows=2962 width=38)
+                          Sort Key: nation.n_name
+                          ->  Hash Join  (cost=5216.57..106175.87 rows=2962 width=38)
+                                Hash Cond: ((lineitem.l_suppkey = supplier.s_suppkey) AND (customer.c_nationkey = supplier.s_nationkey))
+                                ->  Nested Loop  (cost=4743.57..105313.95 rows=74080 width=50)
+                                      ->  Parallel Hash Join  (cost=4743.13..41446.63 rows=18523 width=42)
+                                            Hash Cond: (orders.o_custkey = customer.c_custkey)
+                                            ->  Parallel Seq Scan on orders  (cost=0.00..36279.00 rows=92618 width=12)
+                                                  Filter: ((o_orderdate >= '1994-01-01'::date) AND (o_orderdate < '1995-01-01'::date))
+                                            ->  Parallel Hash  (cost=4586.88..4586.88 rows=12500 width=38)
+                                                  ->  Hash Join  (cost=2.51..4586.88 rows=12500 width=38)
+                                                        Hash Cond: (customer.c_nationkey = nation.n_nationkey)
+                                                        ->  Parallel Seq Scan on customer  (cost=0.00..4225.00 rows=62500 width=8)
+                                                        ->  Hash  (cost=2.45..2.45 rows=5 width=30)
+                                                              ->  Hash Join  (cost=1.07..2.45 rows=5 width=30)
+                                                                    Hash Cond: (nation.n_regionkey = region.r_regionkey)
+                                                                    ->  Seq Scan on nation  (cost=0.00..1.25 rows=25 width=34)
+                                                                    ->  Hash  (cost=1.06..1.06 rows=1 width=4)
+                                                                          ->  Seq Scan on region  (cost=0.00..1.06 rows=1 width=4)
+                                                                                Filter: (r_name = 'ASIA'::bpchar)
+                                      ->  Index Scan using lineitem_l_orderkey_l_linenumber_key on lineitem  (cost=0.43..3.28 rows=17 width=24)
+                                            Index Cond: (l_orderkey = orders.o_orderkey)
+                                ->  Hash  (cost=323.00..323.00 rows=10000 width=8)
+                                      ->  Seq Scan on supplier  (cost=0.00..323.00 rows=10000 width=8)
+JIT:
+  Functions: 53
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: operator pg_catalog.=(character,character) and 2 more

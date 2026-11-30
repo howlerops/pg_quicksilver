@@ -1,0 +1,15 @@
+{
+ "label": "p4_load",
+ "route": "mirror",
+ "plan_routed": false,
+ "plan": "Aggregate  (cost=39.88..39.89 rows=1 width=8) |   ->  Seq Scan on tags  (cost=0.00..37.30 rows=1033 width=0) |         Filter: (name ~~ 'probe-%'::text) | Quicksilver: heap (reads a relation with no u",
+ "probes": 1146,
+ "seen": 1146,
+ "not_visible_at_end": 0,
+ "over_5s": 0,
+ "median_ms": 4.5,
+ "p95_ms": 10.6,
+ "p99_ms": 18.0,
+ "max_ms": 66.3,
+ "min_ms": -8.6
+}

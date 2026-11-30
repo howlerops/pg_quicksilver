@@ -1,0 +1,8 @@
+routing decision: ['heap', 'construct not on the allowlist', 'operator pg_catalog.=(character,character) and 3 more']
+
+SELECT count(*) AS count FROM system.main.query(' SELECT 1 AS one FROM duckdb_logs WHERE type=''QueryLog'' '::text) r
+
+SELECT r.message FROM system.main.query(' SELECT message FROM duckdb_logs WHERE type=''QueryLog'' ORDER BY timestamp '::text) r
+
+SELECT r.message FROM system.main.query(' SELECT message FROM duckdb_logs WHERE type=''QueryLog'' ORDER BY timestamp '::text) r
+

@@ -1,0 +1,31 @@
+Mason: answered from the synced table public.lineitem (about 6,001,215 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  Sent to the engine: SELECT l_returnflag AS l_returnflag, l_linestatus AS l_linestatus, sum(l_quantity) AS sum_qty, sum(l_extendedprice) AS sum_base_price, sum(CAST(l_extendedprice AS decimal(38, 2)) * (1 - l_discount)) AS sum_disc_price, sum((CAST(l_extendedprice AS decimal(38, 2)) * (1 - l_discount)) * (1 + l_tax)) AS sum_charge, avg(l_quantity) AS avg_qty, avg(l_extendedprice) AS avg_price, avg(l_discount) AS avg_disc, count(*) AS count_order, sum(l_quantity) AS __mason_cell_0, sum(l_extendedprice) AS __mason_cell_1, sum(CAST(l_extendedprice AS decimal(38, 2)) * (1 - l_discount)) AS __mason_cell_2, sum((CAST(l_extendedprice AS decimal(38, 2)) * (1 - l_discount)) * (1 + l_tax)) AS __mason_cell_3, sum(l_quantity) AS __mason_cell_4, count(l_quantity) AS __mason_cell_5, sum(l_extendedprice) AS __mason_cell_6, count(l_extendedprice) AS __mason_cell_7, sum(l_discount) AS __mason_cell_8, count(l_discount) AS __mason_cell_9 FROM lineitem WHERE l_shipdate <= CAST('1998-09-02'::date AS date) GROUP BY 1, 2 ORDER BY rtrim(l_returnflag), rtrim(l_linestatus)
+  Computed by Mason after the engine: column 3 "sum_qty": Postgres's exact numeric, from 1 of the engine's value(s); column 4 "sum_base_price": Postgres's exact numeric, from 1 of the engine's value(s); column 5 "sum_disc_price": Postgres's exact numeric, from 1 of the engine's value(s); column 6 "sum_charge": Postgres's exact numeric, from 1 of the engine's value(s); column 7 "avg_qty": Postgres's exact numeric, from 2 of the engine's value(s); column 8 "avg_price": Postgres's exact numeric, from 2 of the engine's value(s); column 9 "avg_disc": Postgres's exact numeric, from 2 of the engine's value(s)
+  Note: an operator's thread time is the engine's, summed over the threads that ran it and the operators under it: a parallel one's exceeds the Execution Time
+Projection  (rows=5) (actual rows=4, thread time=266.293 ms)
+  Projections: __internal_decompress_string(#0), __internal_decompress_string(#1), #2, #3, #4, #5, #6, #7, #8, #9, #10, #11, #12, #13, #14, #15, #16, #17, #18, #19
+  ->  Order By  (rows=5) (actual rows=4, thread time=266.288 ms)
+        Order By: #20 ASC, #21 ASC
+        ->  Projection  (rows=5) (actual rows=4, thread time=266.013 ms)
+              Projections: __internal_compress_string_utinyint(#0), __internal_compress_string_utinyint(#1), #2, #3, #4, #5, #6, #7, #8, #9, #10, #11, #12, #13, #14, #15, #16, #17, #18, #19, #20, #21
+              ->  Projection  (rows=5) (actual rows=4, thread time=266.009 ms)
+                    Projections: 0, 1, sum_qty, sum_base_price, sum_disc_price, sum_charge, avg_qty, avg_price, avg_disc, count_order, __mason_cell_0, __mason_cell_1, __mason_cell_2, __mason_cell_3, __mason_cell_4, __mason_cell_5, __mason_cell_6, __mason_cell_7, __mason_cell_8, __mason_cell_9, rtrim(l_returnflag), rtrim(l_linestatus)
+                    ->  Projection  (rows=5) (actual rows=4, thread time=265.996 ms)
+                          Projections: #0, #1, #2, #3, #4, #5, "/"(CAST(#6 AS DOUBLE), CAST(#14 AS DOUBLE)), "/"(CAST(#7 AS DOUBLE), CAST(#15 AS DOUBLE)), "/"(CAST(#8 AS DOUBLE), CAST(#16 AS DOUBLE)), #9, #10, #11, #12, #13
+                          ->  Projection  (rows=5) (actual rows=4, thread time=265.962 ms)
+                                Projections: __internal_decompress_string(#0), __internal_decompress_string(#1), #2, #3, #4, #5, #2, #3, #6, #7, #7, #7, #6, #7, #7, #7, #7
+                                ->  Perfect Hash Group By  (rows=5) (actual rows=4, thread time=265.955 ms)
+                                      Groups: #0, #1
+                                      Aggregates: sum_no_overflow(#2), sum_no_overflow(#3), sum(#4), sum(#5), sum_no_overflow(#6), count_star()
+                                      ->  Projection  (rows=1200243) (actual rows=5916591, thread time=159.832 ms)
+                                            Projections: l_returnflag, l_linestatus, l_quantity, l_extendedprice, #4, (#4 * CAST((1.00 + l_tax) AS DECIMAL(38,2))), l_discount
+                                            ->  Projection  (rows=1200243) (actual rows=5916591, thread time=127.606 ms)
+                                                  Projections: __internal_compress_string_utinyint(#0), __internal_compress_string_utinyint(#1), #2, #3, #4, #5, #6
+                                                  ->  Projection  (rows=1200243) (actual rows=5916591, thread time=124.494 ms)
+                                                        Projections: l_returnflag, l_linestatus, l_quantity, l_extendedprice, (CAST(l_extendedprice AS DECIMAL(38,2)) * CAST((1.00 - l_discount) AS DECIMAL(38,2))), l_tax, l_discount
+                                                        ->  Table Scan on public.lineitem  (rows=1200243) (actual rows=5916591, thread time=69.554 ms)
+                                                              Type: Sequential Scan
+                                                              Projections: l_returnflag, l_linestatus, l_quantity, l_extendedprice, l_discount, l_tax
+                                                              Filters: (l_shipdate <= '1998-09-02'::DATE)
+Planning Time: 23.219 ms (Postgres's analysis 7.979, Mason's rewrite 8.552, the engine's planning 6.689)
+Execution Time: 82.169 ms (the engine 81.787, Mason's conversion and exact numerics 0.382)

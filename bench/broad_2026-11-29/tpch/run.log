@@ -1,0 +1,189 @@
+17:30:03 queries: 22; already recorded: 0
+17:30:03 == pass 1 config H start (22 queries)
+17:30:13   p1 H q01 ok  med=1620.8  rows=4  wall=9.8s
+17:30:14   p1 H q02 ok  med=191.5  rows=100  wall=1.2s
+17:30:17   p1 H q03 ok  med=445.5  rows=10  wall=2.8s
+17:30:18   p1 H q04 ok  med=156.9  rows=5  wall=1.0s
+17:30:20   p1 H q05 ok  med=222.3  rows=5  wall=1.4s
+17:30:22   p1 H q06 ok  med=295.4  rows=1  wall=1.8s
+17:30:24   p1 H q07 ok  med=388.4  rows=4  wall=2.3s
+17:30:26   p1 H q08 ok  med=316.3  rows=2  wall=2.0s
+17:30:34   p1 H q09 ok  med=1402.6  rows=175  wall=8.4s
+17:30:38   p1 H q10 ok  med=580.9  rows=20  wall=3.4s
+17:30:38   p1 H q11 ok  med=125.9  rows=1048  wall=0.8s
+17:30:41   p1 H q12 ok  med=480.8  rows=2  wall=3.0s
+17:30:45   p1 H q13 ok  med=650.2  rows=42  wall=3.9s
+17:30:47   p1 H q14 ok  med=342.3  rows=1  wall=2.0s
+17:30:50   p1 H q15 ok  med=362.8  rows=1  wall=2.2s
+17:30:51   p1 H q16 ok  med=207.3  rows=18314  wall=1.5s
+17:35:51   p1 H q17 timeout  med=-  rows=-  wall=300.0s
+17:36:07   p1 H q18 ok  med=2695.4  rows=57  wall=16.3s
+17:36:10   p1 H q19 ok  med=405.0  rows=1  wall=2.4s
+17:41:10   p1 H q20 timeout  med=-  rows=-  wall=300.0s
+17:41:13   p1 H q21 ok  med=474.0  rows=100  wall=2.9s
+17:41:14   p1 H q22 ok  med=154.4  rows=7  wall=1.0s
+17:41:14 == pass 1 config H done in 670s
+17:41:14 == pass 1 config A start (22 queries)
+17:41:24   p1 A q01 ok  med=1676.1  rows=4  wall=10.1s
+17:41:25   p1 A q02 ok  med=198.1  rows=100  wall=1.3s
+17:41:28   p1 A q03 ok  med=497.5  rows=10  wall=3.0s
+17:41:29   p1 A q04 ok  med=169.3  rows=5  wall=1.1s
+17:41:31   p1 A q05 ok  med=258.4  rows=5  wall=1.6s
+17:41:31   p1 A q06 ok  med=59.6  rows=1  wall=0.6s
+17:41:34   p1 A q07 ok  med=432.6  rows=4  wall=2.6s
+17:41:36   p1 A q08 ok  med=310.6  rows=2  wall=2.1s
+17:41:45   p1 A q09 ok  med=1402.8  rows=175  wall=8.8s
+17:41:49   p1 A q10 ok  med=605.2  rows=20  wall=3.6s
+17:41:49   p1 A q11 ok  med=146.5  rows=1048  wall=0.9s
+17:41:53   p1 A q12 ok  med=507.7  rows=2  wall=3.2s
+17:41:56   p1 A q13 ok  med=631.1  rows=42  wall=3.8s
+17:41:58   p1 A q14 ok  med=343.9  rows=1  wall=2.1s
+17:42:01   p1 A q15 ok  med=389.0  rows=1  wall=2.3s
+17:42:02   p1 A q16 ok  med=247.6  rows=18314  wall=1.7s
+17:47:02   p1 A q17 timeout  med=-  rows=-  wall=300.0s
+17:47:18   p1 A q18 ok  med=2663.1  rows=57  wall=15.9s
+17:47:21   p1 A q19 ok  med=390.1  rows=1  wall=2.4s
+17:52:21   p1 A q20 timeout  med=-  rows=-  wall=300.0s
+17:52:24   p1 A q21 ok  med=465.5  rows=100  wall=2.9s
+17:52:25   p1 A q22 ok  med=161.6  rows=7  wall=1.0s
+17:52:25 == pass 1 config A done in 671s
+17:52:25 == pass 1 config F start (22 queries)
+17:52:35   p1 F q01 ok  med=1661.5  rows=4  wall=10.1s
+17:52:36   p1 F q02 ok  med=189.2  rows=100  wall=1.3s
+17:52:39   p1 F q03 ok  med=489.9  rows=10  wall=2.9s
+17:52:40   p1 F q04 ok  med=165.7  rows=5  wall=1.0s
+17:52:41   p1 F q05 ok  med=217.6  rows=5  wall=1.4s
+17:52:42   p1 F q06 ok  med=56.1  rows=1  wall=0.5s
+17:52:44   p1 F q07 ok  med=375.3  rows=4  wall=2.3s
+17:52:46   p1 F q08 ok  med=319.5  rows=2  wall=2.0s
+17:52:55   p1 F q09 ok  med=1362.6  rows=175  wall=8.3s
+17:52:58   p1 F q10 ok  med=568.5  rows=20  wall=3.5s
+17:52:59   p1 F q11 ok  med=125.3  rows=1048  wall=0.8s
+17:53:02   p1 F q12 ok  med=517.4  rows=2  wall=3.1s
+17:53:06   p1 F q13 ok  med=662.7  rows=42  wall=4.0s
+17:53:08   p1 F q14 ok  med=330.6  rows=1  wall=2.1s
+17:53:11   p1 F q15 ok  med=387.3  rows=1  wall=2.3s
+17:53:12   p1 F q16 ok  med=206.8  rows=18314  wall=1.6s
+17:58:12   p1 F q17 timeout  med=-  rows=-  wall=300.0s
+17:58:29   p1 F q18 ok  med=2843.1  rows=57  wall=17.2s
+17:58:32   p1 F q19 ok  med=439.8  rows=1  wall=2.6s
+18:03:32   p1 F q20 timeout  med=-  rows=-  wall=300.0s
+18:03:35   p1 F q21 ok  med=487.1  rows=100  wall=3.1s
+18:03:36   p1 F q22 ok  med=154.4  rows=7  wall=1.0s
+18:03:36   F EXPLAIN files written
+18:03:36 == pass 1 config F done in 671s
+18:03:38 == pass 1 config M start (22 queries)
+18:03:39   p1 M q01 ok  med=89.3  rows=4  wall=0.6s
+18:03:39   p1 M q02 ok  med=44.4  rows=100  wall=0.3s
+18:03:40   p1 M q03 ok  med=57.6  rows=10  wall=0.4s
+18:03:40   p1 M q04 ok  med=51.9  rows=5  wall=0.3s
+18:03:40   p1 M q05 ok  med=64.9  rows=5  wall=0.4s
+18:03:40   p1 M q06 ok  med=23.3  rows=1  wall=0.2s
+18:03:41   p1 M q07 ok  med=71.0  rows=4  wall=0.5s
+18:03:41   p1 M q08 ok  med=67.7  rows=2  wall=0.4s
+18:03:42   p1 M q09 ok  med=140.2  rows=175  wall=0.9s
+18:03:43   p1 M q10 ok  med=87.6  rows=20  wall=0.6s
+18:03:43   p1 M q11 ok  med=40.5  rows=1048  wall=0.3s
+18:03:43   p1 M q12 ok  med=57.7  rows=2  wall=0.4s
+18:03:45   p1 M q13 ok  med=169.8  rows=42  wall=1.1s
+18:03:45   p1 M q14 ok  med=51.9  rows=1  wall=0.3s
+18:03:45   p1 M q15 ok  med=44.2  rows=1  wall=0.3s
+18:03:46   p1 M q16 ok  med=130.7  rows=18314  wall=1.1s
+18:03:47   p1 M q17 ok  med=46.5  rows=1  wall=0.3s
+18:03:47   p1 M q18 ok  med=101.5  rows=57  wall=0.6s
+18:03:48   p1 M q19 ok  med=55.3  rows=1  wall=0.4s
+18:03:48   p1 M q20 ok  med=63.7  rows=186  wall=0.4s
+18:03:49   p1 M q21 ok  med=97.3  rows=100  wall=0.6s
+18:03:49   p1 M q22 ok  med=106.2  rows=7  wall=0.6s
+18:03:49 == pass 1 config M done in 11s
+18:03:49 == pass 2 config M start
+18:03:50   p2 M q01 ok  med=84.5
+18:03:50   p2 M q02 ok  med=37.2
+18:03:50   p2 M q03 ok  med=53.5
+18:03:50   p2 M q04 ok  med=42.9
+18:03:51   p2 M q05 ok  med=55.3
+18:03:51   p2 M q06 ok  med=23.0
+18:03:51   p2 M q07 ok  med=60.7
+18:03:51   p2 M q08 ok  med=55.2
+18:03:52   p2 M q09 ok  med=124.9
+18:03:53   p2 M q10 ok  med=94.2
+18:03:53   p2 M q11 ok  med=40.9
+18:03:53   p2 M q12 ok  med=57.9
+18:03:54   p2 M q13 ok  med=187.9
+18:03:54   p2 M q14 ok  med=52.9
+18:03:54   p2 M q15 ok  med=39.5
+18:03:55   p2 M q16 ok  med=146.7
+18:03:56   p2 M q17 ok  med=49.0
+18:03:56   p2 M q18 ok  med=99.1
+18:03:57   p2 M q19 ok  med=74.7
+18:03:57   p2 M q20 ok  med=55.8
+18:03:57   p2 M q21 ok  med=112.6
+18:03:58   p2 M q22 ok  med=104.3
+18:03:58 == pass 2 config M done in 9s
+18:03:58 == pass 2 config F start
+18:04:06   p2 F q01 ok  med=1666.8
+18:04:08   p2 F q02 ok  med=226.7
+18:04:10   p2 F q03 ok  med=469.0
+18:04:11   p2 F q04 ok  med=175.6
+18:04:12   p2 F q05 ok  med=226.3
+18:04:12   p2 F q06 ok  med=49.9
+18:04:14   p2 F q07 ok  med=379.3
+18:04:16   p2 F q08 ok  med=301.4
+18:04:23   p2 F q09 ok  med=1368.6
+18:04:26   p2 F q10 ok  med=549.8
+18:04:26   p2 F q11 ok  med=119.2
+18:04:29   p2 F q12 ok  med=503.3
+18:04:32   p2 F q13 ok  med=660.0
+18:04:34   p2 F q14 ok  med=338.4
+18:04:36   p2 F q15 ok  med=373.2
+18:04:37   p2 F q16 ok  med=200.9
+18:04:50   p2 F q18 ok  med=2713.0
+18:04:52   p2 F q19 ok  med=376.1
+18:04:55   p2 F q21 ok  med=457.4
+18:04:55   p2 F q22 ok  med=155.4
+18:04:55 == pass 2 config F done in 57s
+18:04:55 == pass 2 config A start
+18:05:03   p2 A q01 ok  med=1593.8
+18:05:04   p2 A q02 ok  med=191.9
+18:05:07   p2 A q03 ok  med=466.5
+18:05:08   p2 A q04 ok  med=161.1
+18:05:09   p2 A q05 ok  med=221.1
+18:05:09   p2 A q06 ok  med=57.2
+18:05:11   p2 A q07 ok  med=394.5
+18:05:13   p2 A q08 ok  med=314.2
+18:05:20   p2 A q09 ok  med=1394.6
+18:05:23   p2 A q10 ok  med=533.4
+18:05:23   p2 A q11 ok  med=122.7
+18:05:26   p2 A q12 ok  med=490.4
+18:05:29   p2 A q13 ok  med=620.0
+18:05:31   p2 A q14 ok  med=353.2
+18:05:33   p2 A q15 ok  med=364.8
+18:05:34   p2 A q16 ok  med=213.2
+18:05:47   p2 A q18 ok  med=2677.7
+18:05:49   p2 A q19 ok  med=401.7
+18:05:52   p2 A q21 ok  med=507.3
+18:05:53   p2 A q22 ok  med=172.3
+18:05:53 == pass 2 config A done in 57s
+18:05:53 == pass 2 config H start
+18:06:01   p2 H q01 ok  med=1608.7
+18:06:02   p2 H q02 ok  med=206.6
+18:06:04   p2 H q03 ok  med=478.6
+18:06:05   p2 H q04 ok  med=197.3
+18:06:06   p2 H q05 ok  med=238.0
+18:06:08   p2 H q06 ok  med=310.8
+18:06:10   p2 H q07 ok  med=367.6
+18:06:12   p2 H q08 ok  med=306.5
+18:06:18   p2 H q09 ok  med=1377.1
+18:06:21   p2 H q10 ok  med=543.1
+18:06:22   p2 H q11 ok  med=121.2
+18:06:24   p2 H q12 ok  med=508.8
+18:06:27   p2 H q13 ok  med=604.0
+18:06:29   p2 H q14 ok  med=314.6
+18:06:31   p2 H q15 ok  med=340.5
+18:06:32   p2 H q16 ok  med=194.5
+18:06:44   p2 H q18 ok  med=2544.4
+18:06:46   p2 H q19 ok  med=396.1
+18:06:49   p2 H q21 ok  med=455.4
+18:06:50   p2 H q22 ok  med=180.8
+18:06:50 == pass 2 config H done in 57s
+18:06:50 ALL DONE in 2206s

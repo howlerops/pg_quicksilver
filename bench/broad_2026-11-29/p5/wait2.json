@@ -1,0 +1,129 @@
+{
+  "ready": true,
+  "failed": [],
+  "waiting": [],
+  "timedOut": false,
+  "tables": [
+    {
+      "table": "public.customers",
+      "copy": {
+        "phase": "done",
+        "rowsCopied": 500000,
+        "updatedAt": "2026-11-29T06:11:03.220Z"
+      },
+      "error": null,
+      "kept": {
+        "by": "replication",
+        "slot": "mason_dev_p5_app",
+        "state": "streamed",
+        "why": null,
+        "position": "0/F0092248",
+        "lastCommit": null,
+        "notRunning": null,
+        "syncedAt": "2026-11-29T06:11:12.516Z",
+        "promisedSeconds": 120,
+        "lateWhy": "the stream has not had everything the database wrote since then (the Stream section says its lag)"
+      },
+      "sync": {
+        "state": "synced",
+        "syncedAt": "2026-11-29T06:11:03.220Z",
+        "syncSeconds": 0.615,
+        "syncedBy": "copy",
+        "ageSeconds": 18.2,
+        "asOf": "2026-11-29T06:11:12.516Z",
+        "promisedSeconds": 120,
+        "behindBySeconds": 0,
+        "behindWhy": null
+      }
+    },
+    {
+      "table": "public.orders",
+      "copy": {
+        "phase": "done",
+        "rowsCopied": 10000000,
+        "updatedAt": "2026-11-29T06:11:20.908Z"
+      },
+      "error": null,
+      "kept": {
+        "by": "replication",
+        "slot": "mason_dev_p5_app",
+        "state": "streamed",
+        "why": null,
+        "position": "0/F0092248",
+        "lastCommit": null,
+        "notRunning": null,
+        "syncedAt": "2026-11-29T06:11:18.089Z",
+        "promisedSeconds": 120,
+        "lateWhy": "the stream has not had everything the database wrote since then (the Stream section says its lag)"
+      },
+      "sync": {
+        "state": "synced",
+        "syncedAt": "2026-11-29T06:11:20.908Z",
+        "syncSeconds": 17.649,
+        "syncedBy": "copy",
+        "ageSeconds": 0.6,
+        "asOf": "2026-11-29T06:11:18.089Z",
+        "promisedSeconds": 120,
+        "behindBySeconds": 0,
+        "behindWhy": null
+      }
+    }
+  ],
+  "stream": {
+    "slot": "mason_dev_p5_app",
+    "slotWal": {
+      "walHeldBytes": 56,
+      "walStatus": "reserved",
+      "safeWalSizeBytes": null,
+      "at": "2026-11-29T06:11:03.310Z"
+    },
+    "publication": "mason_dev_p5_app",
+    "running": true,
+    "failure": null,
+    "position": "0/F0092248",
+    "applied": "0/0",
+    "database": {
+      "lsn": "0/F0092248",
+      "at": "2026-11-29T06:11:18.447Z"
+    },
+    "lag": {
+      "bytes": 0,
+      "seconds": null
+    },
+    "lastBatch": null,
+    "tables": [
+      {
+        "table": "public.orders",
+        "state": "streamed",
+        "why": null,
+        "applied": {
+          "inserts": 0,
+          "updates": 0,
+          "deletes": 0,
+          "truncates": 0
+        }
+      },
+      {
+        "table": "public.customers",
+        "state": "streamed",
+        "why": null,
+        "applied": {
+          "inserts": 0,
+          "updates": 0,
+          "deletes": 0,
+          "truncates": 0
+        }
+      }
+    ]
+  },
+  "next": [
+    {
+      "command": "mason user add <name>",
+      "what": "a user for your BI tool or psql: it prints the password and the URL to paste"
+    },
+    {
+      "command": "mason status",
+      "what": "each synced table, and the statements the Postgres API answered slowly or refused"
+    }
+  ]
+}

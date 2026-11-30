@@ -23,15 +23,17 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/howlerops/pg_quicksilver/go/internal/changestream"
 )
 
 type Snapshot struct {
-	AppliedLSN        string  `json:"applied_lsn"`
-	HeadLSN           string  `json:"head_lsn"`
-	LagBytes          uint64  `json:"lag_bytes"`
-	LagSeconds        float64 `json:"lag_seconds"`
+	AppliedLSN string  `json:"applied_lsn"`
+	HeadLSN    string  `json:"head_lsn"`
+	LagBytes   uint64  `json:"lag_bytes"`
+	LagSeconds float64 `json:"lag_seconds"`
+	// Undated says the mirror is behind by LagBytes at a position this process
+	// has no observation of the source at or before (see RecordProgress): its
+	// lag is at least LagSeconds and cannot be measured better yet.
+	Undated           bool    `json:"lag_undated,omitempty"`
 	CompactionBacklog int     `json:"compaction_backlog"`
 	Diverged          bool    `json:"diverged"`
 	Bootstrapped      bool    `json:"bootstrapped"`
@@ -66,11 +68,17 @@ type Snapshot struct {
 type Health struct {
 	slo time.Duration
 
-	mu           sync.Mutex
-	appliedLSN   string
-	headLSN      string
-	lagBytes     uint64
-	caughtUpAt   time.Time
+	mu         sync.Mutex
+	appliedLSN string
+	headLSN    string
+	lagBytes   uint64
+	caughtUpAt time.Time
+	// progressSeen is set by RecordProgress; from then on the lag is dated
+	// against heads, not against caughtUpAt. processed is the mirror's position
+	// (monotone); heads is what this process observed of the source's position.
+	progressSeen bool
+	processed    uint64
+	heads        headRing
 	backlog      int
 	diverged     bool
 	verifiedAt   time.Time
@@ -158,15 +166,15 @@ func (h *Health) RecordSlotRetention(b int64) {
 	h.slotRetained = b
 }
 
+// RecordApply records the last commit applied (its LSN, where the commit
+// record starts) and the source's head. The byte lag is RecordProgress's: it is
+// measured to the position the mirror has processed, not to the start of the
+// last commit, which left an idle mirror 48 bytes behind (the size of that
+// commit record) for as long as it stayed idle.
 func (h *Health) RecordApply(appliedLSN, headLSN string, backlog int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.appliedLSN, h.headLSN, h.backlog = appliedLSN, headLSN, backlog
-	if a, b := changestream.ParseLSN(appliedLSN), changestream.ParseLSN(headLSN); b > a {
-		h.lagBytes = b - a
-	} else {
-		h.lagBytes = 0
-	}
 }
 
 // RecordReplayHold says committed changes are held back because the local
@@ -297,12 +305,22 @@ func (h *Health) Snapshot() Snapshot {
 	defer h.mu.Unlock()
 	s := Snapshot{
 		AppliedLSN: h.appliedLSN, HeadLSN: h.headLSN, LagBytes: h.lagBytes,
-		LagSeconds:        time.Since(h.caughtUpAt).Seconds(),
 		CompactionBacklog: h.backlog, Diverged: h.diverged,
 		Bootstrapped:      h.bootstrapped,
 		SlotRetainedBytes: h.slotRetained,
 		ReplayHeld:        h.replayHeld, ReplayLSN: h.replayLSN, NeedLSN: h.needLSN,
 		HeldTransactions: h.heldTxns,
+	}
+	if h.progressSeen {
+		s.LagSeconds, s.Undated = h.lagLocked(time.Now())
+	} else {
+		// No position of the source has been observed by this process yet. A
+		// fresh process reads as current from its start otherwise, which is the
+		// same mistake as a restarted one: nothing is dated, so nothing is
+		// reported as caught up. The pump records its first observation on its
+		// first tick (qs-mirror main.go); a node that builds no mirror stands down
+		// (StoodDown) and is answered from that.
+		s.LagSeconds, s.Undated = time.Since(h.caughtUpAt).Seconds(), true
 	}
 	if h.standingDown {
 		// The last applied LSN is the standby's, and nothing has fed it since
@@ -310,7 +328,7 @@ func (h *Health) Snapshot() Snapshot {
 		// lag since the last catch-up is not a lag of anything.
 		s.StoodDown = true
 		s.AppliedLSN, s.HeadLSN = "", ""
-		s.LagBytes, s.LagSeconds = 0, 0
+		s.LagBytes, s.LagSeconds, s.Undated = 0, 0, false
 		s.ReplayHeld, s.ReplayLSN, s.NeedLSN, s.HeldTransactions = false, "", "", 0
 	}
 	if len(h.halted) > 0 {
@@ -375,6 +393,15 @@ func (h *Health) readyApartFromHalts(s Snapshot) (bool, string) {
 	}
 	if s.Diverged {
 		return false, "mirror diverged from source — verification failed"
+	}
+	if s.Undated && s.LagBytes == 0 {
+		return false, "no position of the source has been observed by this process yet, so the lag cannot be measured; " +
+			"this node is not ready until the stream has reported one"
+	}
+	if s.Undated {
+		return false, fmt.Sprintf("behind the source by %d WAL bytes at a position this process has not seen the source at or before: "+
+			"the lag cannot be dated yet, so this node is not ready until it has caught up to a position it has observed",
+			s.LagBytes)
 	}
 	if s.LagSeconds > h.slo.Seconds() {
 		if s.ReplayHeld {

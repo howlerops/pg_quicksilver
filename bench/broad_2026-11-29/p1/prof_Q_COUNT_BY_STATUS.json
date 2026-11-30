@@ -1,0 +1,139 @@
+{
+    "io": {
+        "total_bytes_read": 3242769,
+        "total_bytes_written": 0,
+        "total_read_operations": 154,
+        "total_read_time": 0.000888,
+        "total_write_operations": 0,
+        "total_write_time": 0.0
+    },
+    "operator": [
+        {
+            "extra_info": {},
+            "intermediate_rows": 0,
+            "intermediate_size_bytes": 0,
+            "name": "RESULT_COLLECTOR",
+            "timing": 0.000024653999999999998,
+            "type": "RESULT_COLLECTOR",
+            "children": [
+                {
+                    "extra_info": {
+                        "Groups": "#0",
+                        "Aggregates": "count_star()",
+                        "Estimated Cardinality": "10000000"
+                    },
+                    "intermediate_rows": 6,
+                    "intermediate_size_bytes": 144,
+                    "name": "HASH_GROUP_BY",
+                    "timing": 0.041411979999999994,
+                    "type": "HASH_GROUP_BY",
+                    "children": [
+                        {
+                            "extra_info": {
+                                "Projections": "status",
+                                "Estimated Cardinality": "10000000"
+                            },
+                            "intermediate_rows": 10000000,
+                            "intermediate_size_bytes": 160039064,
+                            "name": "PROJECTION",
+                            "timing": 0.0007169900000000005,
+                            "type": "PROJECTION",
+                            "children": [
+                                {
+                                    "extra_info": {
+                                        "Table": "lake.public.orders",
+                                        "Projections": "status",
+                                        "Estimated Cardinality": "10000000",
+                                        "Total Files Read": "1",
+                                        "Filename(s)": "/var/lib/postgresql/prof/mirror/_ducklake/data/public/orders/base-000001-0.parquet"
+                                    },
+                                    "intermediate_rows": 10000000,
+                                    "intermediate_size_bytes": 160039064,
+                                    "name": "DUCKLAKE_SCAN",
+                                    "row_groups_scanned": 0,
+                                    "rows_scanned": 10000000,
+                                    "timing": 0.038092984000000024,
+                                    "total_row_groups_to_scan": 0,
+                                    "type": "TABLE_SCAN"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "optimizer": {
+        "aggregate_function_rewriter": 0.000006949,
+        "aggregate_reuse": 0.000002321,
+        "build_side_probe_side": 0.000001467,
+        "column_lifetime": 0.000002935,
+        "common_aggregate": 0.000001042,
+        "common_subexpressions": 0.000001706,
+        "common_subplan": 0.000019128,
+        "cte_filter_pusher": 9.48e-7,
+        "cte_inlining": 5.95e-7,
+        "deliminator": 0.0000012,
+        "duplicate_groups": 0.000002041,
+        "empty_result_pullup": 5.74e-7,
+        "expression_rewriter": 0.000007794,
+        "filter_pullup": 0.000001349,
+        "filter_pushdown": 0.000008038,
+        "grouping_sets": 3.34e-7,
+        "in_clause": 6.78e-7,
+        "join_elimination": 0.000005339,
+        "join_filter_pushdown": 7.86e-7,
+        "join_order": 0.000034725,
+        "late_materialization": 0.000001162,
+        "limit_pushdown": 6.03e-7,
+        "outer_join_simplification": 0.00000258,
+        "partial_aggregate_pushdown": 0.000001663,
+        "partitioned_execution": 0.000011265,
+        "projection_placement": 0.000002544,
+        "projection_pullup": 0.000002921,
+        "redundant_order_keys": 0.000002712,
+        "regex_range": 7.36e-7,
+        "reorder_filter": 6.61e-7,
+        "row_group_pruner": 3.26e-7,
+        "row_number_rewriter": 6.33e-7,
+        "sampling_pushdown": 6.41e-7,
+        "scalar_fn_pushdown": 9.73e-7,
+        "self_join_aggregate": 0.000001439,
+        "statistics_propagation": 0.00001521,
+        "top_n": 7.78e-7,
+        "top_n_window_elimination": 0.00000274,
+        "total_time": 0.000224003,
+        "type_pushdown": 0.000002295,
+        "unnest_rewriter": 0.000001331,
+        "unused_columns": 0.000008701,
+        "window_self_join": 9.08e-7
+    },
+    "physical_planner": {
+        "column_binding": 0.000042778,
+        "create_plan": 0.000025465,
+        "resolve_types": 1.77e-7,
+        "total_time": 0.000074197
+    },
+    "planner": {
+        "binding_time": 0.002467246,
+        "total_time": 0.002533087
+    },
+    "query": {
+        "cpu_time": 0.08024660800000002,
+        "sql": "SELECT status, count(*) AS count FROM lake.\"public\".\"orders\" GROUP BY status",
+        "total_intermediate_rows": 20000006,
+        "total_intermediate_size_bytes": 320078272,
+        "total_row_groups_scanned": 0,
+        "total_row_groups_to_scan": 0,
+        "total_rows_scanned": 10000000,
+        "total_time": 0.027492302
+    },
+    "system": {
+        "blocked_thread_time": 0.0,
+        "peak_buffer_memory": 6353345,
+        "peak_streaming_buffer_size": 144,
+        "peak_temp_dir_size": 0,
+        "total_bytes_spilled": 0,
+        "total_memory_allocated": 5242880
+    }
+}

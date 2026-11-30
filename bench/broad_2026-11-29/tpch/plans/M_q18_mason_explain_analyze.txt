@@ -1,0 +1,83 @@
+Mason: answered from the synced tables
+  public.orders (about 1,500,000 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  public.customer (about 150,000 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  public.lineitem (about 6,001,215 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  Sent to the engine: SELECT customer.c_name AS c_name, customer.c_custkey AS c_custkey, orders.o_orderkey AS o_orderkey, orders.o_orderdate AS o_orderdate, orders.o_totalprice AS o_totalprice, __mason_late.__mason_c1 AS sum, __mason_late.__mason_c2 AS __mason_cell_0 FROM ( SELECT any_value(customer.rowid) AS __mason_r1, any_value(orders.rowid) AS __mason_r2, sum(l_quantity) AS __mason_c1, sum(l_quantity) AS __mason_c2, o_totalprice AS __mason_o1, o_orderdate AS __mason_o2 FROM customer, orders, lineitem WHERE o_orderkey IN (SELECT l_orderkey AS l_orderkey FROM lineitem GROUP BY 1 HAVING sum(l_quantity) > 300) AND c_custkey = o_custkey AND o_orderkey = l_orderkey GROUP BY c_custkey, o_orderkey, o_orderdate, o_totalprice ORDER BY o_totalprice DESC, o_orderdate LIMIT 100 ) AS __mason_late LEFT JOIN customer ON customer.rowid = __mason_late.__mason_r1 LEFT JOIN orders ON orders.rowid = __mason_late.__mason_r2 ORDER BY __mason_late.__mason_o1 DESC, __mason_late.__mason_o2
+  Computed by Mason after the engine: column 6 "sum": Postgres's exact numeric, from 1 of the engine's value(s)
+  Note: an operator's thread time is the engine's, summed over the threads that ran it and the operators under it: a parallel one's exceeds the Execution Time
+Projection  (rows=157) (actual rows=57, thread time=250.089 ms)
+  Projections: #0, #1, CAST(#2 AS BIGINT), #3, #4, #5, #6
+  ->  Order By  (rows=157) (actual rows=57, thread time=250.084 ms)
+        Order By: #7 DESC, #8 ASC
+        ->  Projection  (rows=157) (actual rows=57, thread time=249.353 ms)
+              Projections: #0, #1, CAST(#2 AS INTEGER), #3, #4, #5, #6, #7, #8
+              ->  Projection  (rows=157) (actual rows=57, thread time=249.329 ms)
+                    Projections: c_name, c_custkey, o_orderkey, o_orderdate, o_totalprice, sum, __mason_cell_0, __mason_o1, __mason_o2
+                    ->  Hash Join  (rows=157) (actual rows=57, thread time=249.326 ms)
+                          Join Type: RIGHT
+                          Conditions: rowid = __mason_r2
+                          ->  Table Scan on public.orders  (rows=1500000) (actual rows=57, thread time=2.787 ms)
+                                Type: Sequential Scan
+                                Projections: o_orderkey, o_orderdate, o_totalprice
+                                Dynamic Filters: optional: rowid IN PRF(__mason_r2)
+                          ->  Hash Join  (rows=100) (actual rows=57, thread time=245.753 ms)
+                                Join Type: RIGHT
+                                Conditions: rowid = __mason_r1
+                                ->  Table Scan on public.customer  (rows=150000) (actual rows=57, thread time=3.360 ms)
+                                      Type: Sequential Scan
+                                      Projections: c_name, c_custkey
+                                      Dynamic Filters: optional: rowid IN PRF(__mason_r1)
+                                ->  Top N  (rows=100) (actual rows=57, thread time=241.977 ms)
+                                      Top: 100
+                                      Order By: __mason_o1 DESC, __mason_o2 ASC
+                                      ->  Projection  (rows=949454) (actual rows=57, thread time=241.882 ms)
+                                            Projections: __mason_r1, __mason_r2, __mason_c1, __mason_c2, __mason_o1, __mason_o2
+                                            ->  Projection  (rows=949454) (actual rows=57, thread time=241.880 ms)
+                                                  Projections: #0, CAST(#1 AS BIGINT), #2, #3, #4, #5, #6
+                                                  ->  Hash Group By  (rows=949454) (actual rows=57, thread time=241.863 ms)
+                                                        Groups: #0, #1, #2, #3
+                                                        Aggregates: any_value(#4), any_value(#5), sum(#6)
+                                                        ->  Projection  (rows=949454) (actual rows=399, thread time=240.146 ms)
+                                                              Projections: c_custkey, o_orderkey, o_orderdate, o_totalprice, rowid, rowid, l_quantity
+                                                              ->  Projection  (rows=949454) (actual rows=399, thread time=240.142 ms)
+                                                                    Projections: #0, CAST(#1 AS INTEGER), #2, #3, #4, #5, #6
+                                                                    ->  Hash Join  (rows=949454) (actual rows=399, thread time=240.109 ms)
+                                                                          Join Type: INNER
+                                                                          Conditions: l_orderkey = o_orderkey
+                                                                          ->  Table Scan on public.lineitem  (rows=6001215) (actual rows=399, thread time=13.242 ms)
+                                                                                Type: Sequential Scan
+                                                                                Projections: l_orderkey, l_quantity
+                                                                                Dynamic Filters: optional: l_orderkey IN PRF(o_orderkey)
+                                                                          ->  Hash Join  (rows=300000) (actual rows=57, thread time=224.655 ms)
+                                                                                Join Type: INNER
+                                                                                Conditions: o_custkey = c_custkey
+                                                                                ->  Hash Join  (rows=299999) (actual rows=57, thread time=220.458 ms)
+                                                                                      Join Type: SEMI
+                                                                                      Conditions: o_orderkey = #0
+                                                                                      ->  Table Scan on public.orders  (rows=1500000) (actual rows=57, thread time=5.991 ms)
+                                                                                            Type: Sequential Scan
+                                                                                            Projections: o_orderkey, o_custkey, o_orderdate, o_totalprice
+                                                                                            Filters: optional: ((o_totalprice IS NULL) OR Dynamic Filter (o_totalprice))
+                                                                                            Dynamic Filters: optional: o_orderkey IN PRF(#0), optional: o_custkey IN PRF(c_custkey)
+                                                                                      ->  Projection  (rows=379241) (actual rows=57, thread time=212.755 ms)
+                                                                                            Projections: #0
+                                                                                            ->  Filter  (rows=379241) (actual rows=57, thread time=212.752 ms)
+                                                                                                  Expression: (sum(l_quantity) > 300.00)
+                                                                                                  ->  Projection  (rows=1896209) (actual rows=1500000, thread time=209.829 ms)
+                                                                                                        Projections: CAST(#0 AS BIGINT), #1
+                                                                                                        ->  Hash Group By  (rows=1896209) (actual rows=1500000, thread time=209.015 ms)
+                                                                                                              Groups: #0
+                                                                                                              Aggregates: sum_no_overflow(#1)
+                                                                                                              ->  Projection  (rows=6001215) (actual rows=6001215, thread time=18.286 ms)
+                                                                                                                    Projections: l_orderkey, l_quantity
+                                                                                                                    ->  Projection  (rows=6001215) (actual rows=6001215, thread time=17.923 ms)
+                                                                                                                          Projections: CAST(#0 AS INTEGER), #1
+                                                                                                                          ->  Table Scan on public.lineitem  (rows=6001215) (actual rows=6001215, thread time=15.597 ms)
+                                                                                                                                Type: Sequential Scan
+                                                                                                                                Projections: l_orderkey, l_quantity
+                                                                                ->  Table Scan on public.customer  (rows=150000) (actual rows=149999, thread time=0.399 ms)
+                                                                                      Type: Sequential Scan
+                                                                                      Projections: c_custkey
+                                                                                      Filters: (c_custkey <= 149999)
+Planning Time: 25.832 ms (Postgres's analysis 8.819, Mason's rewrite 11.028, the engine's planning 5.985)
+Execution Time: 85.040 ms (the engine 84.253, Mason's conversion and exact numerics 0.787)

@@ -1,0 +1,856 @@
+-- char(n) and varchar(n) columns, and substring with constant positions, through the mirror.
+-- The mirror holds a char(n) value padded to n, as the sidecar writes it, and a varchar as text. The
+-- engine compares the trimmed form (qs_build_mirror_body), so every shape here is run on the heap and
+-- then through the mirror, and the two answers are printed one after the other: they must be identical.
+-- The decision after each mirror run says whether the mirror answered, and why it did not when it did not.
+-- Runs on the primary (docs/40, "Lock order"); the tables are the test's own.
+SET client_min_messages = warning;
+CREATE SCHEMA cc;
+CREATE SCHEMA ccm;
+-- cc.t: char(5), char(1), varchar(8) and text, with the edge values: trailing blanks, an empty
+-- string, NULL, a value that is the full length, multi-byte characters, a varchar with a trailing
+-- blank (which varchar keeps and char does not).
+CREATE TABLE cc.t (id int PRIMARY KEY, c char(5), c1 char(1), v varchar(8), t text);
+INSERT INTO cc.t VALUES
+  (1, 'ab', 'a', 'ab', 'ab'),
+  (2, 'ab   ', ' ', 'ab   ', 'ab   '),
+  (3, '', NULL, '', ''),
+  (4, NULL, NULL, NULL, NULL),
+  (5, 'a b', 'b', 'a b', 'a b'),
+  (6, 'é', 'é', 'é', 'é'),
+  (7, 'ab', 'a', 'ab ', 'ab '),
+  (8, 'abcde', 'z', 'abcdefgh', 'zz'),
+  (9, 'ABCDE', 'Z', 'ÄB', 'x');
+-- the mirror views are typed as the sidecar types them (its ex.t_str view): char(n) as character(n),
+-- varchar(n) as character varying(n), text as text. The engine's own values are the DuckLake's text.
+CREATE VIEW ccm.t AS
+SELECT r['id']::int AS id, r['c']::character(5) AS c, r['c1']::character(1) AS c1,
+  r['v']::character varying(8) AS v, r['t']::text AS t
+FROM duckdb.query($$ SELECT * FROM (VALUES
+  (1, 'ab   ', 'a', 'ab', 'ab'),
+  (2, 'ab   ', ' ', 'ab   ', 'ab   '),
+  (3, '     ', NULL, '', ''),
+  (4, NULL, NULL, NULL, NULL),
+  (5, 'a b  ', 'b', 'a b', 'a b'),
+  (6, 'é    ', 'é', 'é', 'é'),
+  (7, 'ab   ', 'a', 'ab ', 'ab '),
+  (8, 'abcde', 'z', 'abcdefgh', 'zz'),
+  (9, 'ABCDE', 'Z', 'ÄB', 'x')
+) t(id, c, c1, v, t) $$) r;
+SELECT quicksilver.register_mirror('cc.t', 'ccm.t', 1000000000000);
+ register_mirror 
+-----------------
+ 
+(1 row)
+
+SELECT quicksilver.report_applied_lsn('cc.t', pg_current_wal_lsn());
+ report_applied_lsn 
+--------------------
+ 
+(1 row)
+
+-- cc.tc: the same character column under the C collation, where ordering is byte order and routes.
+CREATE TABLE cc.tc (id int PRIMARY KEY, c char(5) COLLATE "C", v varchar(8) COLLATE "C");
+INSERT INTO cc.tc VALUES (1, 'ab', 'ab'), (2, 'ab   ', 'ab   '), (3, 'a b', 'a b'), (4, NULL, NULL), (5, 'Ab', 'Ab');
+CREATE VIEW ccm.tc AS
+SELECT r['id']::int AS id, r['c']::character(5) AS c, r['v']::character varying(8) AS v
+FROM duckdb.query($$ SELECT * FROM (VALUES
+  (1, 'ab   ', 'ab'), (2, 'ab   ', 'ab   '), (3, 'a b  ', 'a b'), (4, NULL, NULL), (5, 'Ab   ', 'Ab')
+) t(id, c, v) $$) r;
+SELECT quicksilver.register_mirror('cc.tc', 'ccm.tc', 1000000000000);
+ register_mirror 
+-----------------
+ 
+(1 row)
+
+SELECT quicksilver.report_applied_lsn('cc.tc', pg_current_wal_lsn());
+ report_applied_lsn 
+--------------------
+ 
+(1 row)
+
+\set s01 'SELECT id, c FROM cc.t ORDER BY id'
+\set s02 'SELECT id FROM cc.t WHERE c = ''ab'' ORDER BY id'
+\set s03 'SELECT id FROM cc.t WHERE c <> ''ab'' ORDER BY id'
+\set s04 'SELECT id FROM cc.t WHERE c = '''' ORDER BY id'
+\set s05 'SELECT id, c FROM cc.t WHERE c IN (''ab'', ''abcde'', ''zz'') ORDER BY id'
+\set s06 'SELECT id FROM cc.t WHERE c = t ORDER BY id'
+\set s07 'SELECT id FROM cc.t WHERE c = v ORDER BY id'
+\set s08 'SELECT id, c1 FROM cc.t WHERE c1 = ''a'' ORDER BY id'
+\set s09 'SELECT id FROM cc.t WHERE c IS NULL OR c = ''abcde'' ORDER BY id'
+\set s10 'SELECT a.id, b.id FROM cc.t a JOIN cc.t b ON a.c = b.c AND a.id < b.id ORDER BY 1, 2'
+\set s11 'SELECT count(c), count(*) FROM cc.t'
+\set s12 'SELECT id, substring(c FROM 1 FOR 2), substring(v FROM 2) FROM cc.t ORDER BY id'
+\set s13 'SELECT id FROM cc.t WHERE v LIKE ''ab%'' ORDER BY id'
+\set s14 'SELECT id FROM cc.t WHERE v NOT LIKE ''%b'' ORDER BY id'
+\set s15 'SELECT s.id, s.c FROM (SELECT id, c FROM cc.t WHERE id < 5) s ORDER BY s.id'
+\set s16 'SELECT c, count(*) FROM cc.t GROUP BY c HAVING count(*) > 1'
+\set s17 'SELECT id, c FROM cc.tc ORDER BY c, id'
+\set s18 'SELECT id FROM cc.tc WHERE c < ''ab'' ORDER BY id'
+\set s19 'SELECT id, v FROM cc.tc WHERE v >= ''ab'' ORDER BY v, id'
+\set s20 'SELECT id, c FROM cc.t WHERE c = ''ab   '' ORDER BY id'
+\set s21 'SELECT id FROM cc.t WHERE c1 = '' '' ORDER BY id'
+\set s22 'SELECT id FROM cc.t WHERE v = ''ab '' ORDER BY id'
+\set s23 'SELECT id, c FROM cc.t ORDER BY c, id'
+\set s24 'SELECT id, substring(v FROM 0 FOR 2) FROM cc.t ORDER BY id'
+\set s25 'SELECT id, substring(v FROM id FOR 2) FROM cc.t ORDER BY id'
+\set s26 'SELECT max(c) FROM cc.t'
+\set s27 'SELECT id, CASE WHEN id > 3 THEN c END FROM cc.t ORDER BY id'
+\set s28 'SELECT id FROM cc.t WHERE c LIKE ''ab%'' ORDER BY id'
+\set s29 'SELECT id FROM cc.t WHERE octet_length(c) = 5 ORDER BY id'
+\set s30 'SELECT c FROM cc.t UNION SELECT c FROM cc.t ORDER BY 1'
+\set s31 'SELECT id FROM cc.t WHERE c ~ ''^ab$'' ORDER BY id'
+\set s32 'SELECT id, c || ''x'' FROM cc.t ORDER BY id'
+-- shapes the mirror answers: the output of a char column, comparisons with constants, with text and
+-- with varchar, IN lists, the empty string, NULL, multi-byte values, joins, grouping, substring with
+-- constant positions, LIKE on varchar
+-- shape 1
+SET quicksilver.route = heap;
+:s01;
+ id |   c   
+----+-------
+  1 | ab   
+  2 | ab   
+  3 |      
+  4 | 
+  5 | a b  
+  6 | é    
+  7 | ab   
+  8 | abcde
+  9 | ABCDE
+(9 rows)
+
+SET quicksilver.route = mirror;
+:s01;
+ id |   c   
+----+-------
+  1 | ab   
+  2 | ab   
+  3 |      
+  4 | 
+  5 | a b  
+  6 | é    
+  7 | ab   
+  8 | abcde
+  9 | ABCDE
+(9 rows)
+
+SELECT 'output of c' AS shape, side, reason FROM quicksilver.last_decision();
+    shape    |  side  | reason 
+-------------+--------+--------
+ output of c | mirror | routed
+(1 row)
+
+-- shape 2
+SET quicksilver.route = heap;
+:s02;
+ id 
+----
+  1
+  2
+  7
+(3 rows)
+
+SET quicksilver.route = mirror;
+:s02;
+ id 
+----
+  1
+  2
+  7
+(3 rows)
+
+SELECT 'c = literal' AS shape, side, reason FROM quicksilver.last_decision();
+    shape    |  side  | reason 
+-------------+--------+--------
+ c = literal | mirror | routed
+(1 row)
+
+-- shape 3
+SET quicksilver.route = heap;
+:s03;
+ id 
+----
+  3
+  5
+  6
+  8
+  9
+(5 rows)
+
+SET quicksilver.route = mirror;
+:s03;
+ id 
+----
+  3
+  5
+  6
+  8
+  9
+(5 rows)
+
+SELECT 'c <> literal' AS shape, side, reason FROM quicksilver.last_decision();
+    shape     |  side  | reason 
+--------------+--------+--------
+ c <> literal | mirror | routed
+(1 row)
+
+-- shape 4: the empty string
+SET quicksilver.route = heap;
+:s04;
+ id 
+----
+  3
+(1 row)
+
+SET quicksilver.route = mirror;
+:s04;
+ id 
+----
+  3
+(1 row)
+
+SELECT 'c = empty' AS shape, side, reason FROM quicksilver.last_decision();
+   shape   |  side  | reason 
+-----------+--------+--------
+ c = empty | mirror | routed
+(1 row)
+
+-- shape 5
+SET quicksilver.route = heap;
+:s05;
+ id |   c   
+----+-------
+  1 | ab   
+  2 | ab   
+  7 | ab   
+  8 | abcde
+(4 rows)
+
+SET quicksilver.route = mirror;
+:s05;
+ id |   c   
+----+-------
+  1 | ab   
+  2 | ab   
+  7 | ab   
+  8 | abcde
+(4 rows)
+
+SELECT 'c IN list' AS shape, side, reason FROM quicksilver.last_decision();
+   shape   |  side  | reason 
+-----------+--------+--------
+ c IN list | mirror | routed
+(1 row)
+
+-- shape 6: char against text
+SET quicksilver.route = heap;
+:s06;
+ id 
+----
+  1
+  3
+  5
+  6
+(4 rows)
+
+SET quicksilver.route = mirror;
+:s06;
+ id 
+----
+  1
+  3
+  5
+  6
+(4 rows)
+
+SELECT 'c = text column' AS shape, side, reason FROM quicksilver.last_decision();
+      shape      |  side  | reason 
+-----------------+--------+--------
+ c = text column | mirror | routed
+(1 row)
+
+-- refused: char against varchar. PostgreSQL casts the varchar to char (a binary relabel, not trimmed),
+-- so its trailing blanks count there and the engine would not see them: stays on the heap
+SET quicksilver.route = heap;
+:s07;
+ id 
+----
+  1
+  2
+  3
+  5
+  6
+  7
+(6 rows)
+
+SET quicksilver.route = mirror;
+:s07;
+ id 
+----
+  1
+  2
+  3
+  5
+  6
+  7
+(6 rows)
+
+SELECT 'refused: c = varchar column' AS shape, side, reason FROM quicksilver.last_decision();
+            shape            | side |             reason             
+-----------------------------+------+--------------------------------
+ refused: c = varchar column | heap | construct not on the allowlist
+(1 row)
+
+-- shape 8: char(1)
+SET quicksilver.route = heap;
+:s08;
+ id | c1 
+----+----
+  1 | a
+  7 | a
+(2 rows)
+
+SET quicksilver.route = mirror;
+:s08;
+ id | c1 
+----+----
+  1 | a
+  7 | a
+(2 rows)
+
+SELECT 'char(1) = literal' AS shape, side, reason FROM quicksilver.last_decision();
+       shape       |  side  | reason 
+-------------------+--------+--------
+ char(1) = literal | mirror | routed
+(1 row)
+
+-- shape 9: NULL and a value of full length
+SET quicksilver.route = heap;
+:s09;
+ id 
+----
+  4
+  8
+(2 rows)
+
+SET quicksilver.route = mirror;
+:s09;
+ id 
+----
+  4
+  8
+(2 rows)
+
+SELECT 'c IS NULL or full length' AS shape, side, reason FROM quicksilver.last_decision();
+          shape           |  side  | reason 
+--------------------------+--------+--------
+ c IS NULL or full length | mirror | routed
+(1 row)
+
+-- shape 10: join on char
+SET quicksilver.route = heap;
+:s10;
+ id | id 
+----+----
+  1 |  2
+  1 |  7
+  2 |  7
+(3 rows)
+
+SET quicksilver.route = mirror;
+:s10;
+ id | id 
+----+----
+  1 |  2
+  1 |  7
+  2 |  7
+(3 rows)
+
+SELECT 'join on c' AS shape, side, reason FROM quicksilver.last_decision();
+   shape   |  side  | reason 
+-----------+--------+--------
+ join on c | mirror | routed
+(1 row)
+
+-- shape 11
+SET quicksilver.route = heap;
+:s11;
+ count | count 
+-------+-------
+     8 |     9
+(1 row)
+
+SET quicksilver.route = mirror;
+:s11;
+ count | count 
+-------+-------
+     8 |     9
+(1 row)
+
+SELECT 'count(c)' AS shape, side, reason FROM quicksilver.last_decision();
+  shape   |  side  | reason 
+----------+--------+--------
+ count(c) | mirror | routed
+(1 row)
+
+-- shape 12: text of a char and substring with constant positions
+SET quicksilver.route = heap;
+:s12;
+ id | substring | substring 
+----+-----------+-----------
+  1 | ab        | b
+  2 | ab        | b   
+  3 |           | 
+  4 |           | 
+  5 | a         |  b
+  6 | é         | 
+  7 | ab        | b 
+  8 | ab        | bcdefgh
+  9 | AB        | B
+(9 rows)
+
+SET quicksilver.route = mirror;
+:s12;
+ id | substring | substring 
+----+-----------+-----------
+  1 | ab        | b
+  2 | ab        | b   
+  3 |           | 
+  4 |           | 
+  5 | a         |  b
+  6 | é         | 
+  7 | ab        | b 
+  8 | ab        | bcdefgh
+  9 | AB        | B
+(9 rows)
+
+SELECT 'substring(c), substring(v)' AS shape, side, reason FROM quicksilver.last_decision();
+           shape            |  side  | reason 
+----------------------------+--------+--------
+ substring(c), substring(v) | mirror | routed
+(1 row)
+
+-- shape 13: LIKE on varchar
+SET quicksilver.route = heap;
+:s13;
+ id 
+----
+  1
+  2
+  7
+  8
+(4 rows)
+
+SET quicksilver.route = mirror;
+:s13;
+ id 
+----
+  1
+  2
+  7
+  8
+(4 rows)
+
+SELECT 'v LIKE' AS shape, side, reason FROM quicksilver.last_decision();
+ shape  |  side  | reason 
+--------+--------+--------
+ v LIKE | mirror | routed
+(1 row)
+
+-- shape 14: NOT LIKE on varchar
+SET quicksilver.route = heap;
+:s14;
+ id 
+----
+  2
+  3
+  6
+  7
+  8
+  9
+(6 rows)
+
+SET quicksilver.route = mirror;
+:s14;
+ id 
+----
+  2
+  3
+  6
+  7
+  8
+  9
+(6 rows)
+
+SELECT 'v NOT LIKE' AS shape, side, reason FROM quicksilver.last_decision();
+   shape    |  side  | reason 
+------------+--------+--------
+ v NOT LIKE | mirror | routed
+(1 row)
+
+-- shape 15: a char output of a derived table
+SET quicksilver.route = heap;
+:s15;
+ id |   c   
+----+-------
+  1 | ab   
+  2 | ab   
+  3 |      
+  4 | 
+(4 rows)
+
+SET quicksilver.route = mirror;
+:s15;
+ id |   c   
+----+-------
+  1 | ab   
+  2 | ab   
+  3 |      
+  4 | 
+(4 rows)
+
+SELECT 'output of c in a subquery' AS shape, side, reason FROM quicksilver.last_decision();
+           shape           |  side  | reason 
+---------------------------+--------+--------
+ output of c in a subquery | mirror | routed
+(1 row)
+
+-- shape 16: grouping on char, with the padded output
+SET quicksilver.route = heap;
+:s16;
+   c   | count 
+-------+-------
+ ab    |     3
+(1 row)
+
+SET quicksilver.route = mirror;
+:s16;
+   c   | count 
+-------+-------
+ ab    |     3
+(1 row)
+
+SELECT 'group by c' AS shape, side, reason FROM quicksilver.last_decision();
+   shape    |  side  | reason 
+------------+--------+--------
+ group by c | mirror | routed
+(1 row)
+
+-- shape 17: ordering of char under the C collation
+SET quicksilver.route = heap;
+:s17;
+ id |   c   
+----+-------
+  5 | Ab   
+  3 | a b  
+  1 | ab   
+  2 | ab   
+  4 | 
+(5 rows)
+
+SET quicksilver.route = mirror;
+:s17;
+ id |   c   
+----+-------
+  5 | Ab   
+  3 | a b  
+  1 | ab   
+  2 | ab   
+  4 | 
+(5 rows)
+
+SELECT 'order by c under C' AS shape, side, reason FROM quicksilver.last_decision();
+       shape        |  side  | reason 
+--------------------+--------+--------
+ order by c under C | mirror | routed
+(1 row)
+
+-- shape 18: comparison of char under the C collation
+SET quicksilver.route = heap;
+:s18;
+ id 
+----
+  3
+  5
+(2 rows)
+
+SET quicksilver.route = mirror;
+:s18;
+ id 
+----
+  3
+  5
+(2 rows)
+
+SELECT 'c < literal under C' AS shape, side, reason FROM quicksilver.last_decision();
+        shape        |  side  | reason 
+---------------------+--------+--------
+ c < literal under C | mirror | routed
+(1 row)
+
+-- shape 19: varchar ordering under C
+SET quicksilver.route = heap;
+:s19;
+ id |   v   
+----+-------
+  1 | ab
+  2 | ab   
+(2 rows)
+
+SET quicksilver.route = mirror;
+:s19;
+ id |   v   
+----+-------
+  1 | ab
+  2 | ab   
+(2 rows)
+
+SELECT 'v >= literal under C' AS shape, side, reason FROM quicksilver.last_decision();
+        shape         |  side  | reason 
+----------------------+--------+--------
+ v >= literal under C | mirror | routed
+(1 row)
+
+-- The shapes that stay on the heap. Their answers are the heap's and are printed the same way; the
+-- decision names the construct that refused each one.
+-- refused: a character constant with trailing blanks (the engine would keep them)
+SET quicksilver.route = mirror;
+:s20;
+ id |   c   
+----+-------
+  1 | ab   
+  2 | ab   
+  7 | ab   
+(3 rows)
+
+SELECT 'refused: c = constant with trailing blanks' AS shape, side, reason FROM quicksilver.last_decision();
+                   shape                    | side |             reason             
+--------------------------------------------+------+--------------------------------
+ refused: c = constant with trailing blanks | heap | construct not on the allowlist
+(1 row)
+
+SET quicksilver.route = mirror;
+:s21;
+ id 
+----
+  2
+(1 row)
+
+SELECT 'refused: char(1) = single blank' AS shape, side, reason FROM quicksilver.last_decision();
+              shape              | side |             reason             
+---------------------------------+------+--------------------------------
+ refused: char(1) = single blank | heap | construct not on the allowlist
+(1 row)
+
+-- a varchar keeps its trailing blanks on both sides, so a text constant with them is exact
+SET quicksilver.route = heap;
+:s22;
+ id 
+----
+  7
+(1 row)
+
+SET quicksilver.route = mirror;
+:s22;
+ id 
+----
+  7
+(1 row)
+
+SELECT 'v = constant with trailing blank' AS shape, side, reason FROM quicksilver.last_decision();
+              shape               |  side  | reason 
+----------------------------------+--------+--------
+ v = constant with trailing blank | mirror | routed
+(1 row)
+
+-- ORDER BY char under the database's (ICU) collation: refused
+SET quicksilver.route = mirror;
+:s23;
+ id |   c   
+----+-------
+  3 |      
+  5 | a b  
+  1 | ab   
+  2 | ab   
+  7 | ab   
+  8 | abcde
+  9 | ABCDE
+  6 | é    
+  4 | 
+(9 rows)
+
+SELECT 'refused: order by c under icu' AS shape, side, reason FROM quicksilver.last_decision();
+             shape             | side |             reason             
+-------------------------------+------+--------------------------------
+ refused: order by c under icu | heap | construct not on the allowlist
+(1 row)
+
+-- substring outside constant positions 1+ and 0+: refused
+SET quicksilver.route = mirror;
+:s24;
+ id | substring 
+----+-----------
+  1 | a
+  2 | a
+  3 | 
+  4 | 
+  5 | a
+  6 | é
+  7 | a
+  8 | a
+  9 | Ä
+(9 rows)
+
+SELECT 'refused: substring from 0' AS shape, side, reason FROM quicksilver.last_decision();
+           shape           | side |             reason             
+---------------------------+------+--------------------------------
+ refused: substring from 0 | heap | construct not on the allowlist
+(1 row)
+
+SET quicksilver.route = mirror;
+:s25;
+ id | substring 
+----+-----------
+  1 | ab
+  2 | b 
+  3 | 
+  4 | 
+  5 | 
+  6 | 
+  7 | 
+  8 | h
+  9 | 
+(9 rows)
+
+SELECT 'refused: substring from a column' AS shape, side, reason FROM quicksilver.last_decision();
+              shape               | side |             reason             
+----------------------------------+------+--------------------------------
+ refused: substring from a column | heap | construct not on the allowlist
+(1 row)
+
+-- min/max of char, a CASE that returns char, LIKE and regular expressions on char (they see the padding)
+SET quicksilver.route = mirror;
+:s26;
+  max  
+-------
+ é    
+(1 row)
+
+SELECT 'refused: max(c)' AS shape, side, reason FROM quicksilver.last_decision();
+      shape      | side |             reason             
+-----------------+------+--------------------------------
+ refused: max(c) | heap | construct not on the allowlist
+(1 row)
+
+SET quicksilver.route = mirror;
+:s27;
+ id | case  
+----+-------
+  1 | 
+  2 | 
+  3 | 
+  4 | 
+  5 | a b  
+  6 | é    
+  7 | ab   
+  8 | abcde
+  9 | ABCDE
+(9 rows)
+
+SELECT 'refused: CASE returning c' AS shape, side, reason FROM quicksilver.last_decision();
+           shape           | side |             reason             
+---------------------------+------+--------------------------------
+ refused: CASE returning c | heap | construct not on the allowlist
+(1 row)
+
+SET quicksilver.route = mirror;
+:s28;
+ id 
+----
+  1
+  2
+  7
+  8
+(4 rows)
+
+SELECT 'refused: c LIKE' AS shape, side, reason FROM quicksilver.last_decision();
+      shape      | side |             reason             
+-----------------+------+--------------------------------
+ refused: c LIKE | heap | construct not on the allowlist
+(1 row)
+
+SET quicksilver.route = mirror;
+:s29;
+ id 
+----
+  1
+  2
+  3
+  5
+  7
+  8
+  9
+(7 rows)
+
+SELECT 'refused: octet_length(c)' AS shape, side, reason FROM quicksilver.last_decision();
+          shape           | side |             reason             
+--------------------------+------+--------------------------------
+ refused: octet_length(c) | heap | construct not on the allowlist
+(1 row)
+
+SET quicksilver.route = mirror;
+:s30;
+   c   
+-------
+      
+ a b  
+ ab   
+ abcde
+ ABCDE
+ é    
+ 
+(7 rows)
+
+SELECT 'refused: union of char' AS shape, side, reason FROM quicksilver.last_decision();
+         shape          | side |             reason             
+------------------------+------+--------------------------------
+ refused: union of char | heap | construct not on the allowlist
+(1 row)
+
+SET quicksilver.route = mirror;
+:s31;
+ id 
+----
+(0 rows)
+
+SELECT 'refused: c ~ regex' AS shape, side, reason FROM quicksilver.last_decision();
+       shape        | side |             reason             
+--------------------+------+--------------------------------
+ refused: c ~ regex | heap | construct not on the allowlist
+(1 row)
+
+SET quicksilver.route = mirror;
+:s32;
+ id | ?column? 
+----+----------
+  1 | abx
+  2 | abx
+  3 | x
+  4 | 
+  5 | a bx
+  6 | éx
+  7 | abx
+  8 | abcdex
+  9 | ABCDEx
+(9 rows)
+
+SELECT 'refused: c || text' AS shape, side, reason FROM quicksilver.last_decision();
+       shape        | side |             reason             
+--------------------+------+--------------------------------
+ refused: c || text | heap | construct not on the allowlist
+(1 row)
+
+RESET quicksilver.route;
+DROP SCHEMA cc CASCADE;
+DROP SCHEMA ccm CASCADE;

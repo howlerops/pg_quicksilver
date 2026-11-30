@@ -1,0 +1,3 @@
+slot qsint_standby physical true
+slot qs_int_qsint_2 logical true
+pub qs_int tables: customers,orders,ddl_log

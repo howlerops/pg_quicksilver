@@ -230,6 +230,10 @@ const (
 	keyText keyMode = iota
 	keyInt
 	keyDecimal
+	// keyComposite is a table whose primary key has more than one column. Its
+	// rowKey is the encoding of compkey.go, a string, and no single column's
+	// mode applies to it. keyOf must not be called on such a table.
+	keyComposite
 )
 
 // keyModeOf is the key identity of a column of this PostgreSQL type.
@@ -245,6 +249,8 @@ func keyModeOf(pgType string) keyMode {
 
 func (t *Table) keyMode() keyMode {
 	switch {
+	case t.composite():
+		return keyComposite
 	case t.numericKey:
 		return keyInt
 	case t.decimalKey:

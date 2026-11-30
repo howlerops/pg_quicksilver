@@ -1,0 +1,542 @@
+{
+ "q01": {
+  "ref": "heap",
+  "equal": true,
+  "rows": 4,
+  "ref_rows": 4,
+  "ref_cols": [
+   "l_returnflag",
+   "l_linestatus",
+   "sum_qty",
+   "sum_base_price",
+   "sum_disc_price",
+   "sum_charge",
+   "avg_qty",
+   "avg_price",
+   "avg_disc",
+   "count_order"
+  ],
+  "duck_cols": [
+   "l_returnflag",
+   "l_linestatus",
+   "sum_qty",
+   "sum_base_price",
+   "sum_disc_price",
+   "sum_charge",
+   "avg_qty",
+   "avg_price",
+   "avg_disc",
+   "count_order"
+  ]
+ },
+ "q02": {
+  "ref": "heap",
+  "equal": false,
+  "rows": 0,
+  "ref_rows": 100,
+  "ref_cols": [
+   "s_acctbal",
+   "s_name",
+   "n_name",
+   "p_partkey",
+   "p_mfgr",
+   "s_address",
+   "s_phone",
+   "s_comment"
+  ],
+  "duck_cols": [
+   "s_acctbal",
+   "s_name",
+   "n_name",
+   "p_partkey",
+   "p_mfgr",
+   "s_address",
+   "s_phone",
+   "s_comment"
+  ],
+  "class": "row count 0 vs 100",
+  "first_diff": {
+   "i": 0,
+   "duck": "<missing>",
+   "ref": [
+    "9938.53",
+    "Supplier#000005359       ",
+    "UNITED KINGDOM           ",
+    "185358",
+    "Manufacturer#4           ",
+    "QKuHYh,vZGiwu2FWEJoLDx04",
+    "33-429-790-6131",
+    "uriously regular requests hag"
+   ]
+  },
+  "eq_if_trailing_stripped": false,
+  "eq_if_numeric_value_2dp": false
+ },
+ "q03": {
+  "ref": "heap",
+  "equal": false,
+  "rows": 0,
+  "ref_rows": 10,
+  "ref_cols": [
+   "l_orderkey",
+   "revenue",
+   "o_orderdate",
+   "o_shippriority"
+  ],
+  "duck_cols": [
+   "l_orderkey",
+   "revenue",
+   "o_orderdate",
+   "o_shippriority"
+  ],
+  "class": "row count 0 vs 10",
+  "first_diff": {
+   "i": 0,
+   "duck": "<missing>",
+   "ref": [
+    "2456423",
+    "406181.01",
+    "1995-03-05",
+    "0"
+   ]
+  },
+  "eq_if_trailing_stripped": false,
+  "eq_if_numeric_value_2dp": false
+ },
+ "q04": {
+  "ref": "heap",
+  "equal": true,
+  "rows": 5,
+  "ref_rows": 5,
+  "ref_cols": [
+   "o_orderpriority",
+   "order_count"
+  ],
+  "duck_cols": [
+   "o_orderpriority",
+   "order_count"
+  ]
+ },
+ "q05": {
+  "ref": "heap",
+  "equal": false,
+  "rows": 0,
+  "ref_rows": 5,
+  "ref_cols": [
+   "n_name",
+   "revenue"
+  ],
+  "duck_cols": [
+   "n_name",
+   "revenue"
+  ],
+  "class": "row count 0 vs 5",
+  "first_diff": {
+   "i": 0,
+   "duck": "<missing>",
+   "ref": [
+    "INDONESIA                ",
+    "55502041.17"
+   ]
+  },
+  "eq_if_trailing_stripped": false,
+  "eq_if_numeric_value_2dp": false
+ },
+ "q06": {
+  "ref": "heap",
+  "equal": true,
+  "rows": 1,
+  "ref_rows": 1,
+  "ref_cols": [
+   "revenue"
+  ],
+  "duck_cols": [
+   "revenue"
+  ]
+ },
+ "q07": {
+  "ref": "heap",
+  "equal": false,
+  "rows": 0,
+  "ref_rows": 4,
+  "ref_cols": [
+   "supp_nation",
+   "cust_nation",
+   "l_year",
+   "revenue"
+  ],
+  "duck_cols": [
+   "supp_nation",
+   "cust_nation",
+   "l_year",
+   "revenue"
+  ],
+  "class": "row count 0 vs 4",
+  "first_diff": {
+   "i": 0,
+   "duck": "<missing>",
+   "ref": [
+    "FRANCE                   ",
+    "GERMANY                  ",
+    "1995.00",
+    "54639732.73"
+   ]
+  },
+  "eq_if_trailing_stripped": false,
+  "eq_if_numeric_value_2dp": false
+ },
+ "q08": {
+  "ref": "heap",
+  "equal": false,
+  "rows": 0,
+  "ref_rows": 2,
+  "ref_cols": [
+   "o_year",
+   "mkt_share"
+  ],
+  "duck_cols": [
+   "o_year",
+   "mkt_share"
+  ],
+  "class": "row count 0 vs 2",
+  "first_diff": {
+   "i": 0,
+   "duck": "<missing>",
+   "ref": [
+    "1995.00",
+    "0.03"
+   ]
+  },
+  "eq_if_trailing_stripped": false,
+  "eq_if_numeric_value_2dp": false
+ },
+ "q09": {
+  "ref": "heap",
+  "equal": false,
+  "rows": 175,
+  "ref_rows": 175,
+  "ref_cols": [
+   "nation",
+   "o_year",
+   "sum_profit"
+  ],
+  "duck_cols": [
+   "nation",
+   "o_year",
+   "sum_profit"
+  ],
+  "class": "numeric scale only (same value at 2 dp)",
+  "first_diff": {
+   "i": 0,
+   "duck": [
+    "ALGERIA                  ",
+    "1998",
+    "27136900.18"
+   ],
+   "ref": [
+    "ALGERIA                  ",
+    "1998.00",
+    "27136900.18"
+   ]
+  },
+  "eq_if_trailing_stripped": false,
+  "eq_if_numeric_value_2dp": true
+ },
+ "q10": {
+  "ref": "heap",
+  "equal": true,
+  "rows": 20,
+  "ref_rows": 20,
+  "ref_cols": [
+   "c_custkey",
+   "c_name",
+   "revenue",
+   "c_acctbal",
+   "n_name",
+   "c_address",
+   "c_phone",
+   "c_comment"
+  ],
+  "duck_cols": [
+   "c_custkey",
+   "c_name",
+   "revenue",
+   "c_acctbal",
+   "n_name",
+   "c_address",
+   "c_phone",
+   "c_comment"
+  ]
+ },
+ "q11": {
+  "ref": "heap",
+  "equal": false,
+  "rows": 0,
+  "ref_rows": 1048,
+  "ref_cols": [
+   "ps_partkey",
+   "value"
+  ],
+  "duck_cols": [
+   "ps_partkey",
+   "value"
+  ],
+  "class": "row count 0 vs 1048",
+  "first_diff": {
+   "i": 0,
+   "duck": "<missing>",
+   "ref": [
+    "129760",
+    "17538456.86"
+   ]
+  },
+  "eq_if_trailing_stripped": false,
+  "eq_if_numeric_value_2dp": false
+ },
+ "q12": {
+  "ref": "heap",
+  "equal": false,
+  "rows": 0,
+  "ref_rows": 2,
+  "ref_cols": [
+   "l_shipmode",
+   "high_line_count",
+   "low_line_count"
+  ],
+  "duck_cols": [
+   "l_shipmode",
+   "high_line_count",
+   "low_line_count"
+  ],
+  "class": "row count 0 vs 2",
+  "first_diff": {
+   "i": 0,
+   "duck": "<missing>",
+   "ref": [
+    "MAIL      ",
+    "6202",
+    "9324"
+   ]
+  },
+  "eq_if_trailing_stripped": false,
+  "eq_if_numeric_value_2dp": false
+ },
+ "q13": {
+  "ref": "heap",
+  "equal": true,
+  "rows": 42,
+  "ref_rows": 42,
+  "ref_cols": [
+   "c_count",
+   "custdist"
+  ],
+  "duck_cols": [
+   "c_count",
+   "custdist"
+  ]
+ },
+ "q14": {
+  "ref": "heap",
+  "equal": true,
+  "rows": 1,
+  "ref_rows": 1,
+  "ref_cols": [
+   "promo_revenue"
+  ],
+  "duck_cols": [
+   "promo_revenue"
+  ]
+ },
+ "q15": {
+  "ref": "heap",
+  "equal": true,
+  "rows": 1,
+  "ref_rows": 1,
+  "ref_cols": [
+   "s_suppkey",
+   "s_name",
+   "s_address",
+   "s_phone",
+   "total_revenue"
+  ],
+  "duck_cols": [
+   "s_suppkey",
+   "s_name",
+   "s_address",
+   "s_phone",
+   "total_revenue"
+  ]
+ },
+ "q16": {
+  "ref": "heap",
+  "equal": false,
+  "rows": 19086,
+  "ref_rows": 18314,
+  "ref_cols": [
+   "p_brand",
+   "p_type",
+   "p_size",
+   "supplier_cnt"
+  ],
+  "duck_cols": [
+   "p_brand",
+   "p_type",
+   "p_size",
+   "supplier_cnt"
+  ],
+  "class": "row count 19086 vs 18314",
+  "first_diff": {
+   "i": 109,
+   "duck": [
+    "Brand#45  ",
+    "LARGE BRUSHED COPPER",
+    "36",
+    "20"
+   ],
+   "ref": [
+    "Brand#51  ",
+    "ECONOMY BRUSHED BRASS",
+    "49",
+    "20"
+   ]
+  },
+  "eq_if_trailing_stripped": false,
+  "eq_if_numeric_value_2dp": false
+ },
+ "q17": {
+  "ref": "Mason",
+  "equal": false,
+  "rows": 1,
+  "ref_rows": 1,
+  "ref_cols": [
+   "avg_yearly"
+  ],
+  "duck_cols": [
+   "avg_yearly"
+  ],
+  "class": "other text / NULL",
+  "first_diff": {
+   "i": 0,
+   "duck": [
+    null
+   ],
+   "ref": [
+    "348406.05"
+   ]
+  },
+  "eq_if_trailing_stripped": false,
+  "eq_if_numeric_value_2dp": false
+ },
+ "q18": {
+  "ref": "heap",
+  "equal": true,
+  "rows": 57,
+  "ref_rows": 57,
+  "ref_cols": [
+   "c_name",
+   "c_custkey",
+   "o_orderkey",
+   "o_orderdate",
+   "o_totalprice",
+   "sum"
+  ],
+  "duck_cols": [
+   "c_name",
+   "c_custkey",
+   "o_orderkey",
+   "o_orderdate",
+   "o_totalprice",
+   "sum(l_quantity)"
+  ]
+ },
+ "q19": {
+  "ref": "heap",
+  "equal": false,
+  "rows": 1,
+  "ref_rows": 1,
+  "ref_cols": [
+   "revenue"
+  ],
+  "duck_cols": [
+   "revenue"
+  ],
+  "class": "other text / NULL",
+  "first_diff": {
+   "i": 0,
+   "duck": [
+    null
+   ],
+   "ref": [
+    "3083843.06"
+   ]
+  },
+  "eq_if_trailing_stripped": false,
+  "eq_if_numeric_value_2dp": false
+ },
+ "q20": {
+  "ref": "Mason",
+  "equal": false,
+  "rows": 0,
+  "ref_rows": 186,
+  "ref_cols": [
+   "s_name",
+   "s_address"
+  ],
+  "duck_cols": [
+   "s_name",
+   "s_address"
+  ],
+  "class": "row count 0 vs 186",
+  "first_diff": {
+   "i": 0,
+   "duck": "<missing>",
+   "ref": [
+    "Supplier#000000020       ",
+    "iybAE,RmTymrZVYaFZva2SH,j"
+   ]
+  },
+  "eq_if_trailing_stripped": false,
+  "eq_if_numeric_value_2dp": false
+ },
+ "q21": {
+  "ref": "heap",
+  "equal": false,
+  "rows": 0,
+  "ref_rows": 100,
+  "ref_cols": [
+   "s_name",
+   "numwait"
+  ],
+  "duck_cols": [
+   "s_name",
+   "numwait"
+  ],
+  "class": "row count 0 vs 100",
+  "first_diff": {
+   "i": 0,
+   "duck": "<missing>",
+   "ref": [
+    "Supplier#000002829       ",
+    "20"
+   ]
+  },
+  "eq_if_trailing_stripped": false,
+  "eq_if_numeric_value_2dp": false
+ },
+ "q22": {
+  "ref": "heap",
+  "equal": true,
+  "rows": 7,
+  "ref_rows": 7,
+  "ref_cols": [
+   "cntrycode",
+   "numcust",
+   "totacctbal"
+  ],
+  "duck_cols": [
+   "cntrycode",
+   "numcust",
+   "totacctbal"
+  ]
+ }
+}

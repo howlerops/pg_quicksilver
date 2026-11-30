@@ -347,8 +347,10 @@ small on purpose, and that corpus was written to find differences. A batch of
 15 more statement features (`OFFSET`, `DISTINCT`, CTEs, set operations,
 `EXISTS`, `count(DISTINCT)`, `FILTER`, right and full joins, `VALUES`) was tried
 on top: 146 routed where the seed alone routed 114 at the time, none different.
-They are **not** in the seed. Each was exercised by between 0 and 7 statements,
-and that is not verification.
+They were **not** in the seed then. Each was exercised by between 0 and 7 statements,
+and that is not verification. (Non-recursive CTEs and DISTINCT aggregates are in
+the seed now, each with its own regression test; see
+[Coverage widened](#coverage-widened-and-freshness-under-writes-2026-11-29).)
 
 ## Crash safety
 
@@ -459,10 +461,14 @@ whatever the statement read. The router now keeps only the columns the statement
 that subquery (a statement that reads none, such as `count(*)`, keeps the first), and
 computes an entry's fingerprint once per build, not once per decision.
 `quicksilver.decision_work()` reports what the last decision copied, fingerprinted and
-walked; the `trim` regression test holds it to the columns read. Three shapes keep the
-whole subquery: a statement with an explicit `JOIN` (a join names its inputs' columns by
-number), a table with join-domain companions, and a whole-row reference. So the gain is
-on single-table statements and comma joins; a routed `JOIN` over a very wide table still
+walked; the `trim` and `trimjoin` regression tests hold it to the columns read. Three
+shapes keep the whole subquery: a statement with an explicit `JOIN` (its `joinaliasvars`
+carry one Var for every column of each input, used or not, so no column can be judged
+unread without a used-column analysis of the join's output, which is not written), a
+statement that uses the join-domain rewrite on a companion table (the companions are
+referenced by position), and a whole-row reference. A table with join-domain companions
+is trimmed like any other when the statement does not use the rewrite. So the gain is on
+single-table statements and comma joins; a routed `JOIN` over a very wide table still
 pays for the width.
 
 ## Clients
@@ -651,13 +657,21 @@ on stock it prints one line, which is its expected output
 
 ## What is still not routed, and why
 
-- **Most SQL.** Division, `avg`, float and double, `varchar(n)`, `char`,
-  `interval`, `time`, json, arrays, enums, `bytea`, `inet`; every function
-  call; `LIKE` and regular expressions; window functions; `DISTINCT`, `OFFSET`,
-  CTEs, set operations, sublinks, right and full joins; `LIMIT` without `ORDER
+- **Much SQL.** Division and `avg` (PostgreSQL's result scale depends on the
+  values), `CASE` and `COALESCE` that merge numerics of different scales,
+  `extract`, float and double, `interval` and arithmetic on date and timestamp
+  *columns*, `time`, json, arrays, enums, `bytea`, `inet`; most function calls;
+  `LIKE` and regular expressions; window functions; `OFFSET`, recursive and
+  data-modifying CTEs, set operations over `char(n)`, `LIMIT` without `ORDER
   BY`. None of it is known to be wrong. None of it has been shown to be right.
+  What was added on 2026-11-29, and under which conditions, is in
+  [Coverage widened](#coverage-widened-and-freshness-under-writes-2026-11-29).
 - **Integer `+ - *`** unless the session accepts a lost overflow error.
-- **Text order** under any collation but `C`.
+- **Numeric arithmetic that can overflow where rows may already have been sent**
+  (a streaming position), and `sum(numeric)` below a subquery.
+- **Text and `char(n)` order** under any collation but `C`. In a database created
+  with an ICU or libc locale this is the largest single reason a statement stays
+  on the heap: 16 of the 31 TPC-H and CRM-dashboard statements measured.
 - **Date and timestamp columns** that nobody has asserted to be finite.
 - **Transaction blocks** that have written, or have a savepoint open;
   REPEATABLE READ and SERIALIZABLE always. (A READ COMMITTED block that has not
@@ -1140,7 +1154,7 @@ Of `bench/exactness`'s 728 statements, 120 are routed in the ICU database
 | `~(text,text)` | str-022 | 988 | 648: POSIX classes differ |
 | `=(character,character)`, `text(character)`, `\|\|` | cmp-031, str-062 | `'banana\|'`, 41 rows | `'banana  \|'`, 0 rows: `char(n)` padding |
 | `/(bigint,integer)` | own-100 | 2 | 1: not integer division |
-| `count(DISTINCT ...)` (`agg_distinct`) | agg-029 | 41 | 40 |
+| `count(DISTINCT lower(g))` | agg-029 | 41 | 40: the difference is `lower()`, not `DISTINCT` |
 | `timestamptz - timestamptz` | dt-038 | `71 days 11:47:00` | `71 days 12:47:00`: a DST hour |
 | `timestamptz::text` | cast-011 | `-04:56:02` | `-04:56`: seconds of a historical offset |
 | `float8::text`, `real::text` | cast-005, cast-006 | `0`, `-1401` | `0.0`, `-1401.0` |
@@ -1148,7 +1162,10 @@ Of `bench/exactness`'s 728 statements, 120 are routed in the ICU database
 | `bytea::text` | cast-017 | `\xc4` | `\xC4` |
 | `stddev`, `var_pop`, `var_samp`, `corr`, `covar_pop`, `regr_slope`, `float8(integer)` | agg-025, agg-059 | `8750636.925781539` | `8750636.92578154`: the last digits |
 
-- **39 constructs that are not immutable** were never proposed (`now()`,
+- **39 constructs that are not immutable** were never proposed then (constant
+  time expressions such as `now() - interval '90 days'` are now folded by
+  PostgreSQL before the check; see
+  [Coverage widened](#coverage-widened-and-freshness-under-writes-2026-11-29)) (`now()`,
   `date_trunc(text, timestamptz)`, `timestamptz + interval`, `to_char`,
   `concat`, `extract` from a timestamptz, ...). Their result depends on session
   settings, and the corpus runs in one time zone.
@@ -1772,7 +1789,7 @@ Where names reach DuckDB unquoted in the stock build, for the record:
 - The test fixtures' own `duckdb.query` text is the test's: its names must be quoted too.
 
 A limit that is not the keyword refusal: `quicksilver.allowlist` (the table described under the registry above) still
-decides which constructs route. An operator outside the list, a CTE, and `date_trunc` on
+decides which constructs route. An operator outside the list, a recursive CTE, and `date_trunc` on
 `timestamp` are answered by the heap whatever the names are.
 
 `sql/keywords.sql` routes a table of ordinary names with mixed case and an embedded
@@ -1893,3 +1910,143 @@ primary; `validate/real/hardening/cached_plan.py` and `cached_plan_lake.py`):
 Not covered: a promotion of the standby while a cached routed plan is held (the
 freshness gate above is what the promotion section relies on; it was not run
 through a promotion here), and a DuckLake rebuild (REBUILD) under a cached plan.
+
+## Coverage widened, and freshness under writes (2026-11-29)
+
+Three broader measurements replaced the six-query benchmark as the yardstick: the
+1,241-statement corpus timed on the heap, routed and on Mason 0.23.4; TPC-H at scale
+factor 1; and a CRM-shaped primary under 2,000 small transactions a second. They said
+the mirror was fast and correct where it was used, and mostly not used: 1 of 22 TPC-H
+queries and 1 of 9 dashboard statements could route, and under steady writes none did.
+What follows is what changed. Each rule has a regression test that fails without it.
+
+### What routes now
+
+| construct | rule | test |
+|---|---|---|
+| `char(n)` columns | The engine sees the value trimmed (`rtrim` in the routed subquery), so `=`, `<>`, `IN`, joins and `GROUP BY` follow PostgreSQL's bpchar rules; a top-level `char(n)` column is padded back to `n` on output. The mirror's files are unchanged. Refused: constants and parameters with trailing blanks, `LIKE`, regular expressions, `length`, `octet_length`, `min`/`max`, `array_agg`, set operations, and any `char` output that is not a plain column (`CASE`, `COALESCE`, a constant). `char = varchar` is refused: PostgreSQL relabels, it does not trim. | `charcast` |
+| `varchar(n)` columns, `varchar::text` | The same bytes as text. | `charcast` |
+| `substring(text, start[, length])` | Constant positions only, start at least 1, length at least 0 (allowlist option `constpos`). PostgreSQL counts differently outside that. | `charcast` |
+| Non-recursive CTEs | The substitution already reached CTE bodies; only the allowlist row was missing. Recursive and data-modifying CTEs stay on the heap. | `cte` |
+| `count(DISTINCT x)`, `sum(DISTINCT x)` | Where the argument's equality is on the list (integers, numeric with a precision, uuid, date, timestamptz, boolean, text under a deterministic collation). | `aggdistinct` |
+| uuid `<`, `<=`, `>`, `>=`, `ORDER BY` uuid | DuckDB's order equalled PostgreSQL's on 85,542 values across the range. Evidence, not a proof. | `uuidcmp` |
+| `width_bucket` | DuckDB has none. The router rewrites the call to PostgreSQL's arithmetic (option `bucket`), only for an integer operand, integral constant bounds below 2^31 and a constant count up to 2^20, where every intermediate is an exact integer below 2^53. | `widthbucket` |
+| numeric `+ - *` with an integer operand | The integer reaches the engine as `DECIMAL(p,0)`, so the result has PostgreSQL's scale. Before, `n * 2` was refused outside a comparison. | `numeric` |
+| wide numeric products | Operands whose product can exceed 18 digits are cast to `DECIMAL(38,s)`. DuckDB raises `Out of Range Error` on decimal overflow and never wraps (checked for sum, add, multiply and the 128-bit path), and that error is answered from the heap. So such arithmetic is routed only where the error is certain before the statement's first row; in a streaming position it is refused ("numeric arithmetic in a streaming position"). | `numeric` |
+| constant time expressions | A date, timestamp or timestamptz expression over constants is evaluated by PostgreSQL (`evaluate_expr`) and replaced by a constant before the walk: `now() - interval '90 days'`, `CURRENT_DATE`, `date '1998-12-01' - interval '90 days'`. Stable functions fold only from a fixed list. A plan that folded a stable value records the TimeZone and the transaction; `qs_begin_scan` runs it on the mirror only if both still match, otherwise the heap answers ("a time value folded at plan time was made in another transaction or time zone"). | `timefold` |
+| `date` compared with or cast to `timestamptz` | Allowlist kind `timezone_date`, option `zonecast`: 367 of 499 zones, those where PostgreSQL and DuckDB agree on every day from 1850-01-01 to 2200-12-31 (`validate/tz_date.py`, `validate/results/tz_date.tsv`). The zone is checked again at execution. Nothing is proven outside that range. | `timefold` |
+| all of the above together | Under UTC and America/New_York. | `combined` |
+
+`fail-closed` used to assert that `now()` is refused. It routes now, because the folded
+value never reaches DuckDB; the allowlist row is no longer what decides it.
+
+Measured on the merged tree (small data, `quicksilver.route = mirror`, every routed answer
+compared with the heap's, all equal):
+
+| workload | before | now, `C` collation | now, ICU |
+|---|---:|---:|---:|
+| TPC-H, 22 queries | 1 | 10 | 5 |
+| CRM dashboards, 9 statements | 1 | 7 | 3 |
+
+The equality corpus routes 530 to 533 of 1,228 statements with none different. These are
+routing decisions and answers, not timings, and the cost gate was not exercised.
+
+What still stops those statements, by how many it stops: text or `char` ordering under a
+non-`C` collation 16; numeric arithmetic in a streaming position 7; `sum(numeric)` below a
+subquery 5; `avg` 4; `extract`, numeric `/`, and `CASE`/`COALESCE` merging scales 3 each;
+`numeric(integer)` in those `CASE` arms 3; integer `+` 1.
+
+**Division and `avg` cannot be done by letting PostgreSQL divide above the routed scan**
+in this design: pg_duckdb cannot plan `numeric_div` above a routed aggregate, and
+`qs_convert` copies columns, it does not compute. That needs a design change.
+
+**An existing database keeps its old allowlist.** The seed runs at `CREATE EXTENSION`. A
+database created before this build routes none of the new constructs (which is safe)
+until the rows are added; see docs/16, "Upgrading the allowlist".
+
+### A table nobody writes to no longer looks stale
+
+Under steady writes a routed read joining a busy table to a static one was refused even
+with `quicksilver.max_lag = '256MB'`: the static table was reported hundreds of megabytes
+behind. The sidecar's position (`extension.go`, `position`) was zero whenever the pump was
+not idle, so a table's report moved only at instants when nothing was unapplied.
+
+The stream is in commit order. After the pump has applied a prefix of it through a commit
+ending at E, every transaction committing below E is applied and none still to come
+commits below it. So E vouches for every table whose own changes are published, however
+old that table's last commit is, and the report now moves with every applied prefix
+(`applyThrough`). The replay gate, the role-and-timeline rule, the 0/0 blanking and the
+halted-table rule are untouched.
+
+The ordering is the property relied on. The sidecar uses protocol version 2 with
+streaming of in-progress transactions and without two-phase; a streamed transaction is
+held by xid and joins the buffer only at its stream commit, so it is never in the applied
+prefix. `changestream/order_live_test.go` asserts against a live primary that a streamed
+transaction and thirty short ones arrive in commit order. The PostgreSQL source was not
+on the machine: that walsender behaviour is observed, not read.
+
+`validate/real/strict_order.py` checks the guarantee this change could break. Under a
+write load, with default strict freshness, a routed read of a static table that is updated
+once mid-run must never be older than a heap read made just before it: 964 iterations,
+184 routed, 0 violations. With `max_lag` raised to 1GB the same script reports
+violations, so it does catch a stale answer.
+
+Before and after on the reproduction (`validate/real/idle_lag.py`, 100 samples at 200
+transactions a second): refused 51, then 0; `lag_seconds` at most 40.9 s, then 0.83 s;
+`/readyz` not 200 in 11 samples, then none.
+
+What remains: a mirror can read a few kilobytes behind for a fraction of a second after
+WAL that the walsender has not decoded yet (`validate/real/idle_wal.py`: 0.1 to 0.3 s),
+so strict routing on an idle cluster still flips for some statements from run to run. And
+a statement waiting with `quicksilver.freshness_wait` for a sidecar that is just starting
+is not routed: the sidecar blanks its reports to 0/0 at start and the wait loop treats 0/0
+as nobody-will-report. `validate/real/freshness.py` fails that one check, before and after
+this change. It is open.
+
+### Lag and readiness
+
+`lag_seconds` was the time since the last empty poll: it grew with the length of a write
+load while the sidecar was kilobytes behind (716 s after 720 s of load), and it started
+from zero after a restart, so `/readyz` answered ready with 181 MB to catch up. It is now
+the age of the oldest WAL the sidecar has not processed (`health/progress.go`),
+`lag_bytes` is the primary's head minus what is processed, and a sidecar is not ready
+until it has dated its position. After a two-minute outage: 503 with 829 MB behind at
+0.5 s, 200 at 2.8 s.
+
+### Composite primary keys, and a key that changes
+
+The sidecar mirrors a table with a composite primary key (docs/16). The change found a
+defect that also affected single-column keys: an UPDATE that changes the key arrives as
+the old key and the new tuple, and the old row was left live in the mirror. It is now
+removed (`moveKey`). The defect was reproduced at the apply level, not through a live
+sidecar.
+
+### Per statement, and per connection
+
+After each routed statement the extension sent DuckDB a probe and a `COMMIT`. They are now
+one call (`SELECT 1 WHERE false; COMMIT`), about 0.3 ms less. The probe stays: DuckDB
+answers `COMMIT` in an invalidated transaction with success, so a `COMMIT` alone would hide
+a result that was cut short. What is left of the 4 to 8 ms a routed statement costs over
+DuckDB in-process is DuckDB planning the statement again on every execution and DuckLake
+reading its catalog snapshot per statement, both inside pg_duckdb and DuckLake.
+
+The first routed statement in a new backend took a median of 1.3 s on a loaded machine,
+nearly all of it DuckDB starting inside pg_duckdb; attaching the lake is about 10 ms. A
+connection pool that keeps backends warm is the answer to that; nothing in the extension
+shortens it.
+
+### Not done
+
+- Text ordering under ICU and libc collations.
+- Division, `avg`, `extract`, `CASE`/`COALESCE` merging numeric scales.
+- Arithmetic on date and timestamp columns; `date - date`.
+- Trimming a statement with an explicit `JOIN`.
+- The `freshness_wait` start window above.
+- `qs_retire_sweep` frees retired registry generations only when nothing of the extension
+  is on the stack, which a `DO` block never reaches: the `errors` test's 1,100-table loop
+  holds about 4 GB in one backend.
+- Boolean primary keys (single-column: the stream sends `t`/`f`, the snapshot prints
+  `true`/`false`; read from the code, not tested). `ALTER TABLE` changing a primary key.
+- None of this was timed at 10M rows, and the CRM load test was not repeated on the
+  merged build at the time of writing.
+

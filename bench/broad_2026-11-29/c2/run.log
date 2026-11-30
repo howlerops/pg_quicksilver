@@ -1,0 +1,59 @@
+corpus statements: 1241; already in /tmp/claude-0/-home-user-pg-quicksilver/58894071-fd3a-5a32-94ab-41a0530826ff/scratchpad/prof/c2/results.jsonl: 0
+== config H start 17:07:17
+  H 100/1241  0s
+  H 200/1241  1s
+  H 300/1241  1s
+  H 400/1241  1s
+  H 500/1241  1s
+  H 600/1241  1s
+  H 700/1241  2s
+  H 800/1241  16s
+  H 900/1241  19s
+  H 1000/1241  25s
+  H 1100/1241  28s
+  H 1200/1241  33s
+== config H done in 33s
+== config A start 17:07:51
+  A 100/1241  0s
+  A 200/1241  1s
+  A 300/1241  1s
+  A 400/1241  1s
+  A 500/1241  1s
+  A 600/1241  2s
+  A 700/1241  2s
+  A 800/1241  11s
+  A 900/1241  14s
+  A 1000/1241  20s
+  A 1100/1241  24s
+  A 1200/1241  28s
+== config A done in 28s
+== config F start 17:08:18
+  F 100/1241  3s
+  F 200/1241  4s
+  F 300/1241  5s
+  F 400/1241  6s
+  F 500/1241  7s
+  F 600/1241  11s
+  F 700/1241  12s
+  F 800/1241  23s
+  F 900/1241  31s
+  F 1000/1241  43s
+  F 1100/1241  52s
+  F 1200/1241  61s
+== config F done in 65s
+== config M start 17:09:24
+  M 100/1241  6s
+  M 200/1241  11s
+  M 300/1241  19s
+  M 400/1241  26s
+  M 500/1241  33s
+  M 600/1241  39s
+  M 700/1241  44s
+  M 800/1241  55s
+  M 900/1241  66s
+  M 1000/1241  89s
+  M 1100/1241  99s
+  M 1200/1241  113s
+== config M done in 116s
+ALL DONE in 242s
+EXIT 0

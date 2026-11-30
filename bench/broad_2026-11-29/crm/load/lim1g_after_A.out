@@ -1,0 +1,117 @@
+pgbench (17.12 (Ubuntu 17.12-1.pgdg24.04+1))
+progress: 10.0 s, 1978.0 tps, lat 24.182 ms stddev 45.180, 0 failed, lag 15.733 ms
+progress: 20.0 s, 1998.6 tps, lat 6.391 ms stddev 7.677, 0 failed, lag 1.008 ms
+progress: 30.0 s, 2000.9 tps, lat 10.370 ms stddev 13.950, 0 failed, lag 3.252 ms
+progress: 40.0 s, 1994.9 tps, lat 10.352 ms stddev 19.083, 0 failed, lag 4.190 ms
+progress: 50.0 s, 1999.0 tps, lat 6.863 ms stddev 8.487, 0 failed, lag 1.450 ms
+progress: 60.0 s, 2018.0 tps, lat 11.591 ms stddev 21.054, 0 failed, lag 5.024 ms
+progress: 70.0 s, 2007.0 tps, lat 17.768 ms stddev 32.446, 0 failed, lag 10.324 ms
+progress: 80.0 s, 2030.0 tps, lat 7.053 ms stddev 8.755, 0 failed, lag 1.217 ms
+progress: 90.0 s, 1992.4 tps, lat 5.321 ms stddev 6.799, 0 failed, lag 0.785 ms
+progress: 100.0 s, 1990.4 tps, lat 18.141 ms stddev 44.508, 0 failed, lag 12.771 ms
+progress: 110.0 s, 2011.2 tps, lat 6.792 ms stddev 8.756, 0 failed, lag 1.271 ms
+progress: 120.0 s, 1994.0 tps, lat 74.882 ms stddev 126.876, 0 failed, lag 66.309 ms
+progress: 130.0 s, 1992.6 tps, lat 6.505 ms stddev 8.224, 0 failed, lag 0.997 ms
+progress: 140.0 s, 1998.6 tps, lat 67.266 ms stddev 88.709, 0 failed, lag 56.183 ms
+progress: 150.0 s, 1986.8 tps, lat 5.924 ms stddev 8.112, 0 failed, lag 1.068 ms
+progress: 160.0 s, 1979.3 tps, lat 6.611 ms stddev 11.887, 0 failed, lag 1.859 ms
+progress: 170.0 s, 2008.4 tps, lat 7.841 ms stddev 12.493, 0 failed, lag 2.390 ms
+progress: 180.0 s, 1997.2 tps, lat 8.680 ms stddev 16.643, 0 failed, lag 3.323 ms
+progress: 190.0 s, 1997.2 tps, lat 11.933 ms stddev 16.727, 0 failed, lag 4.137 ms
+progress: 200.0 s, 1994.2 tps, lat 18.996 ms stddev 31.126, 0 failed, lag 10.378 ms
+progress: 210.0 s, 1990.4 tps, lat 22.177 ms stddev 45.042, 0 failed, lag 14.056 ms
+progress: 220.0 s, 1966.8 tps, lat 254.382 ms stddev 336.332, 0 failed, lag 242.475 ms
+progress: 230.0 s, 2023.2 tps, lat 627.233 ms stddev 685.485, 0 failed, lag 614.927 ms
+progress: 240.0 s, 2026.5 tps, lat 10.380 ms stddev 14.094, 0 failed, lag 3.118 ms
+progress: 250.0 s, 1992.3 tps, lat 85.541 ms stddev 115.105, 0 failed, lag 74.693 ms
+progress: 260.0 s, 1991.0 tps, lat 105.733 ms stddev 155.887, 0 failed, lag 96.248 ms
+progress: 270.0 s, 2002.7 tps, lat 12.951 ms stddev 17.411, 0 failed, lag 5.058 ms
+progress: 280.0 s, 1962.3 tps, lat 8.787 ms stddev 16.918, 0 failed, lag 2.516 ms
+progress: 290.0 s, 2033.1 tps, lat 17.214 ms stddev 32.678, 0 failed, lag 10.508 ms
+progress: 300.0 s, 2008.6 tps, lat 7.743 ms stddev 12.159, 0 failed, lag 2.215 ms
+progress: 310.0 s, 2022.3 tps, lat 10.691 ms stddev 22.196, 0 failed, lag 4.515 ms
+progress: 320.0 s, 1981.8 tps, lat 9.413 ms stddev 17.618, 0 failed, lag 3.469 ms
+progress: 330.0 s, 1995.0 tps, lat 11.889 ms stddev 19.218, 0 failed, lag 5.046 ms
+progress: 340.0 s, 2039.1 tps, lat 5.294 ms stddev 7.047, 0 failed, lag 0.891 ms
+progress: 350.0 s, 2004.9 tps, lat 5.241 ms stddev 6.661, 0 failed, lag 0.756 ms
+progress: 360.0 s, 1990.6 tps, lat 14.379 ms stddev 42.667, 0 failed, lag 9.163 ms
+transaction type: multiple scripts
+scaling factor: 1
+query mode: prepared
+number of clients: 32
+number of threads: 4
+maximum number of tries: 1
+duration: 360 s
+number of transactions actually processed: 720018
+number of failed transactions: 0 (0.000%)
+number of serialization failures: 0 (0.000%)
+number of deadlock failures: 0 (0.000%)
+latency average = 42.902 ms
+latency stddev = 174.130 ms
+rate limit schedule lag: avg 35.982 (max 2081.871) ms
+initial connection time = 87.468 ms
+tps = 2000.271308 (without initial connection time)
+SQL script 1: /var/lib/postgresql/crm/pgbench/r_point_account.sql
+ - weight: 28 (targets 28.0% of total)
+ - 201421 transactions (28.0% of total, tps = 559.564687)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 45.170 ms
+ - latency stddev = 174.326 ms
+SQL script 2: /var/lib/postgresql/crm/pgbench/r_my_tasks.sql
+ - weight: 27 (targets 27.0% of total)
+ - 194922 transactions (27.1% of total, tps = 541.509912)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 37.099 ms
+ - latency stddev = 171.223 ms
+SQL script 3: /var/lib/postgresql/crm/pgbench/w_update_opportunity.sql
+ - weight: 12 (targets 12.0% of total)
+ - 86392 transactions (12.0% of total, tps = 240.004332)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 42.974 ms
+ - latency stddev = 174.743 ms
+SQL script 4: /var/lib/postgresql/crm/pgbench/w_log_activity.sql
+ - weight: 14 (targets 14.0% of total)
+ - 100855 transactions (14.0% of total, tps = 280.183777)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 47.930 ms
+ - latency stddev = 177.498 ms
+SQL script 5: /var/lib/postgresql/crm/pgbench/w_update_contact.sql
+ - weight: 8 (targets 8.0% of total)
+ - 57597 transactions (8.0% of total, tps = 160.009370)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 44.714 ms
+ - latency stddev = 174.993 ms
+SQL script 6: /var/lib/postgresql/crm/pgbench/w_complete_task.sql
+ - weight: 7 (targets 7.0% of total)
+ - 50172 transactions (7.0% of total, tps = 139.382088)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 43.657 ms
+ - latency stddev = 173.628 ms
+SQL script 7: /var/lib/postgresql/crm/pgbench/w_create_contact.sql
+ - weight: 3 (targets 3.0% of total)
+ - 21437 transactions (3.0% of total, tps = 59.553811)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 44.907 ms
+ - latency stddev = 177.637 ms
+SQL script 8: /var/lib/postgresql/crm/pgbench/w_delete_activity.sql
+ - weight: 1 (targets 1.0% of total)
+ - 7216 transactions (1.0% of total, tps = 20.046662)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 39.674 ms
+ - latency stddev = 173.828 ms

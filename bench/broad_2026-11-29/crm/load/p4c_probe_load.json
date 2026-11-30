@@ -1,0 +1,17 @@
+{
+ "label": "p4c_load",
+ "route": "mirror",
+ "polls_route_sampled": 194,
+ "share_polls_served_by_mirror": 0.0,
+ "plan_routed": true,
+ "plan": "Custom Scan (QuicksilverRoute)  (cost=69.66..69.67 rows=1 width=8) |   Quicksilver: mirror |   Quicksilver Reason: quicksilver.route = mirror |   Mirror Plan:  | \u256d\u2500 Ungrouped Aggregate \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e ",
+ "probes": 1149,
+ "seen": 1149,
+ "not_visible_at_end": 0,
+ "over_5s": 0,
+ "median_ms": 4.8,
+ "p95_ms": 10.7,
+ "p99_ms": 15.7,
+ "max_ms": 53.2,
+ "min_ms": -8.8
+}

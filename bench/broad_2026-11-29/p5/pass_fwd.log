@@ -1,0 +1,25 @@
+/tmp/claude-0/-home-user-pg-quicksilver/58894071-fd3a-5a32-94ab-41a0530826ff/scratchpad/prof/p5/bench5.py:149: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  res = {"order": order, "started": datetime.datetime.utcnow().isoformat()}
+heap count_by_status min 665.5 median 694.2 ok True
+heap revenue_by_month_join min 3905.8 median 4038.1 ok True
+heap pk_lookup min 0.1 median 0.1 ok True
+heap count_star min 279.2 median 287.9 ok True
+heap sum_amount min 510.2 median 536.4 ok True
+heap month_filter_agg min 67.2 median 75.3 ok True
+heap q_join_month min 6105.2 median 6318.8 ok True
+qs count_by_status min 29.8 median 33.0 ok True
+qs revenue_by_month_join min 854.6 median 905.2 ok True
+qs pk_lookup min 0.1 median 0.1 ok True
+qs count_star min 6.1 median 7.5 ok True
+qs sum_amount min 24.8 median 27.5 ok True
+qs month_filter_agg min 16.8 median 19.1 ok True
+qs q_join_month min 461.0 median 499.8 ok True
+mason count_by_status min 21.8 median 23.9 ok True
+mason revenue_by_month_join min 219.1 median 239.8 ok True
+mason pk_lookup min 17.2 median 18.1 ok True
+mason count_star min 4.7 median 5.3 ok True
+mason sum_amount min 6.2 median 7.7 ok True
+mason month_filter_agg min 5.6 median 6.4 ok True
+mason q_join_month min 189.2 median 207.8 ok True
+/tmp/claude-0/-home-user-pg-quicksilver/58894071-fd3a-5a32-94ab-41a0530826ff/scratchpad/prof/p5/bench5.py:152: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  res["finished"] = datetime.datetime.utcnow().isoformat()

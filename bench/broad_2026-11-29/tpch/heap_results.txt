@@ -1,0 +1,22 @@
+q01 status=OK rows=5 seconds=1.78 err=
+q02 status=OK rows=101 seconds=0.25 err=
+q03 status=OK rows=11 seconds=0.61 err=
+q04 status=OK rows=6 seconds=0.26 err=
+q05 status=OK rows=6 seconds=0.35 err=
+q06 status=OK rows=2 seconds=0.43 err=
+q07 status=OK rows=5 seconds=0.58 err=
+q08 status=OK rows=3 seconds=0.48 err=
+q09 status=OK rows=176 seconds=1.77 err=
+q10 status=OK rows=21 seconds=0.63 err=
+q11 status=OK rows=1049 seconds=0.17 err=
+q12 status=OK rows=3 seconds=0.64 err=
+q13 status=OK rows=43 seconds=0.77 err=
+q14 status=OK rows=2 seconds=0.40 err=
+q15 status=OK rows=2 seconds=0.48 err=
+q16 status=OK rows=18315 seconds=0.24 err=
+q17 status=FAIL rows=1 seconds=120.03 err=psql:<stdin>:17: ERROR:  canceling statement due to statement timeout 
+q18 status=OK rows=58 seconds=2.93 err=
+q19 status=OK rows=2 seconds=0.48 err=
+q20 status=FAIL rows=1 seconds=120.03 err=psql:<stdin>:35: ERROR:  canceling statement due to statement timeout 
+q21 status=OK rows=101 seconds=0.56 err=
+q22 status=OK rows=8 seconds=0.19 err=

@@ -1,0 +1,15 @@
+Finalize Aggregate  (cost=166652.81..166652.83 rows=1 width=32)
+  ->  Gather  (cost=166652.58..166652.79 rows=2 width=64)
+        Workers Planned: 2
+        ->  Partial Aggregate  (cost=165652.58..165652.59 rows=1 width=64)
+              ->  Parallel Hash Join  (cost=6003.00..165125.03 rows=30145 width=33)
+                    Hash Cond: (lineitem.l_partkey = part.p_partkey)
+                    ->  Parallel Seq Scan on lineitem  (cost=0.00..159042.91 rows=30145 width=16)
+                          Filter: ((l_shipdate >= '1995-09-01'::date) AND (l_shipdate < '1995-10-01'::date))
+                    ->  Parallel Hash  (cost=4961.33..4961.33 rows=83333 width=25)
+                          ->  Parallel Seq Scan on part  (cost=0.00..4961.33 rows=83333 width=25)
+JIT:
+  Functions: 17
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: operator pg_catalog./(numeric,numeric) and 4 more

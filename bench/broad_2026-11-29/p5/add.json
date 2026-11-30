@@ -1,0 +1,73 @@
+{
+  "added": [
+    {
+      "table": "public.orders",
+      "entry": "orders",
+      "columns": null,
+      "exclude": [],
+      "key": null,
+      "addedKey": [],
+      "skippedSecrets": [],
+      "already": false,
+      "sync": {
+        "value": "replication",
+        "from": "entry"
+      },
+      "bigOff": false,
+      "notReplicated": null,
+      "pollCost": null,
+      "disk": {
+        "table": "public.orders",
+        "estimateBytes": 1135270298,
+        "freeBytes": 22606127104,
+        "reserveBytes": 11303063552,
+        "pendingBytes": 0,
+        "spillSet": false,
+        "resync": false,
+        "fits": true
+      },
+      "referencesWritten": [],
+      "referencesLeftOut": []
+    },
+    {
+      "table": "public.customers",
+      "entry": "customers",
+      "columns": null,
+      "exclude": [],
+      "key": null,
+      "addedKey": [],
+      "skippedSecrets": [],
+      "already": false,
+      "sync": {
+        "value": "replication",
+        "from": "entry"
+      },
+      "bigOff": false,
+      "notReplicated": null,
+      "pollCost": null,
+      "disk": {
+        "table": "public.customers",
+        "estimateBytes": 20247347,
+        "freeBytes": 22606127104,
+        "reserveBytes": 11303063552,
+        "pendingBytes": 1135270298,
+        "spillSet": false,
+        "resync": false,
+        "fits": true
+      },
+      "referencesWritten": [],
+      "referencesLeftOut": []
+    }
+  ],
+  "file": "/var/lib/postgresql/prof/mason/mason/sources/app.yml",
+  "next": [
+    {
+      "command": "mason start",
+      "what": "Mason in the background, for this project: the first sync of every added table begins"
+    },
+    {
+      "command": "mason wait",
+      "what": "then, until every added table is synced and served"
+    }
+  ]
+}

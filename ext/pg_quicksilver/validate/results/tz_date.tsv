@@ -1,0 +1,500 @@
+zone	admitted	days	differ	reason
+Africa/Abidjan	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Accra	no	128200	29173	differs from 1850-01-01 on 29173 days; first 1850-01-01
+Africa/Addis_Ababa	no	128200	33815	differs from 1850-01-01 on 33815 days; first 1850-01-01
+Africa/Algiers	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Asmara	no	128200	33815	differs from 1850-01-01 on 33815 days; first 1850-01-01
+Africa/Bamako	no	128200	32257	differs from 1850-01-01 on 32257 days; first 1850-01-01
+Africa/Bangui	no	128200	25445	differs from 1850-01-01 on 25445 days; first 1850-01-01
+Africa/Banjul	no	128200	33634	differs from 1850-01-01 on 33634 days; first 1850-01-01
+Africa/Bissau	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Blantyre	no	128200	27574	differs from 1850-01-01 on 27574 days; first 1850-01-01
+Africa/Brazzaville	no	128200	25445	differs from 1850-01-01 on 25445 days; first 1850-01-01
+Africa/Bujumbura	no	128200	21549	differs from 1850-01-01 on 21549 days; first 1850-01-01
+Africa/Cairo	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Casablanca	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Ceuta	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Conakry	no	128200	32086	differs from 1850-01-01 on 32086 days; first 1850-01-01
+Africa/Dakar	no	128200	33389	differs from 1850-01-01 on 33389 days; first 1850-01-01
+Africa/Dar_es_Salaam	no	128200	38565	differs from 1850-01-01 on 38565 days; first 1850-01-01
+Africa/Djibouti	no	128200	33263	differs from 1850-01-01 on 33263 days; first 1850-01-01
+Africa/Douala	no	128200	25445	differs from 1850-01-01 on 25445 days; first 1850-01-01
+Africa/El_Aaiun	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Freetown	no	128200	33578	differs from 1850-01-01 on 33578 days; first 1850-01-01
+Africa/Gaborone	no	128200	21731	differs from 1850-01-01 on 21731 days; first 1850-01-01
+Africa/Harare	no	128200	21549	differs from 1850-01-01 on 21549 days; first 1850-01-01
+Africa/Johannesburg	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Juba	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Kampala	no	128200	35980	differs from 1850-01-01 on 35980 days; first 1850-01-01
+Africa/Khartoum	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Kigali	no	128200	31196	differs from 1850-01-01 on 31196 days; first 1850-01-01
+Africa/Kinshasa	no	128200	25445	differs from 1850-01-01 on 25445 days; first 1850-01-01
+Africa/Lagos	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Libreville	no	128200	25445	differs from 1850-01-01 on 25445 days; first 1850-01-01
+Africa/Lome	no	128200	22645	differs from 1850-01-01 on 22645 days; first 1850-01-01
+Africa/Luanda	no	128200	25445	differs from 1850-01-01 on 25445 days; first 1850-01-01
+Africa/Lubumbashi	no	128200	25682	differs from 1850-01-01 on 25682 days; first 1850-01-01
+Africa/Lusaka	no	128200	21549	differs from 1850-01-01 on 21549 days; first 1850-01-01
+Africa/Malabo	no	128200	41621	differs from 1850-01-01 on 41621 days; first 1850-01-01
+Africa/Maputo	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Maseru	no	128200	19599	differs from 1850-01-01 on 19599 days; first 1850-01-01
+Africa/Mbabane	no	128200	19781	differs from 1850-01-01 on 19781 days; first 1850-01-01
+Africa/Mogadishu	no	128200	36337	differs from 1850-01-01 on 36337 days; first 1850-01-01
+Africa/Monrovia	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Nairobi	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Ndjamena	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Niamey	no	128200	40177	differs from 1850-01-01 on 40177 days; first 1850-01-01
+Africa/Nouakchott	no	128200	32418	differs from 1850-01-01 on 32418 days; first 1850-01-01
+Africa/Ouagadougou	no	128200	22645	differs from 1850-01-01 on 22645 days; first 1850-01-01
+Africa/Porto-Novo	no	128200	30737	differs from 1850-01-01 on 30737 days; first 1850-01-01
+Africa/Sao_Tome	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Timbuktu	no	128200	32257	differs from 1850-01-01 on 32257 days; first 1850-01-01
+Africa/Tripoli	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Tunis	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Africa/Windhoek	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Adak	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Anchorage	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Anguilla	no	128200	23952	differs from 1850-01-01 on 23952 days; first 1850-01-01
+America/Antigua	no	128200	36890	differs from 1850-01-01 on 36890 days; first 1850-01-01
+America/Araguaina	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Argentina/Buenos_Aires	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Argentina/Catamarca	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Argentina/Cordoba	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Argentina/Jujuy	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Argentina/La_Rioja	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Argentina/Mendoza	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Argentina/Rio_Gallegos	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Argentina/Salta	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Argentina/San_Juan	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Argentina/San_Luis	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Argentina/Tucuman	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Argentina/Ushuaia	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Aruba	no	128200	42004	differs from 1850-01-01 on 42004 days; first 1850-01-01
+America/Asuncion	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Atikokan	no	128200	32948	differs from 1850-01-01 on 32948 days; first 1850-01-01
+America/Atka	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Bahia	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Bahia_Banderas	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Barbados	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Belem	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Belize	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Blanc-Sablon	no	128200	18263	differs from 1850-01-01 on 18263 days; first 1850-01-01
+America/Boa_Vista	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Bogota	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Boise	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Cambridge_Bay	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Campo_Grande	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Cancun	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Caracas	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Cayenne	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Cayman	no	128200	22676	differs from 1850-01-01 on 22676 days; first 1850-01-01
+America/Chicago	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Chihuahua	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Ciudad_Juarez	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Coral_Harbour	no	128200	32948	differs from 1850-01-01 on 32948 days; first 1850-01-01
+America/Costa_Rica	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Coyhaique	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Creston	no	128200	14440	differs from 1850-01-01 on 14440 days; first 1850-01-01
+America/Cuiaba	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Curacao	no	128200	42004	differs from 1850-01-01 on 42004 days; first 1850-01-01
+America/Danmarkshavn	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Dawson	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Dawson_Creek	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Denver	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Detroit	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Dominica	no	128200	23707	differs from 1850-01-01 on 23707 days; first 1850-01-01
+America/Edmonton	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Eirunepe	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/El_Salvador	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Ensenada	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Fort_Nelson	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Fortaleza	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Glace_Bay	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Goose_Bay	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Grand_Turk	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Grenada	no	128200	23707	differs from 1850-01-01 on 23707 days; first 1850-01-01
+America/Guadeloupe	no	128200	23684	differs from 1850-01-01 on 23684 days; first 1850-01-01
+America/Guatemala	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Guayaquil	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Guyana	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Halifax	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Havana	no	128200	134	differs from 1850-01-01 on 134 days; first 2026-11-01
+America/Hermosillo	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Indiana/Indianapolis	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Indiana/Knox	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Indiana/Marengo	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Indiana/Petersburg	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Indiana/Tell_City	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Indiana/Vevay	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Indiana/Vincennes	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Indiana/Winamac	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Inuvik	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Iqaluit	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Jamaica	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Juneau	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Kentucky/Louisville	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Kentucky/Monticello	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Kralendijk	no	128200	42004	differs from 1850-01-01 on 42004 days; first 1850-01-01
+America/La_Paz	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Lima	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Los_Angeles	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Lower_Princes	no	128200	42004	differs from 1850-01-01 on 42004 days; first 1850-01-01
+America/Maceio	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Managua	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Manaus	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Marigot	no	128200	23952	differs from 1850-01-01 on 23952 days; first 1850-01-01
+America/Martinique	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Matamoros	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Mazatlan	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Menominee	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Merida	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Metlakatla	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Mexico_City	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Miquelon	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Moncton	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Monterrey	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Montevideo	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Montreal	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Montserrat	no	128200	23707	differs from 1850-01-01 on 23707 days; first 1850-01-01
+America/Nassau	no	128200	29909	differs from 1850-01-01 on 29909 days; first 1850-01-01
+America/New_York	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Nipigon	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Nome	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Noronha	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/North_Dakota/Beulah	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/North_Dakota/Center	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/North_Dakota/New_Salem	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Nuuk	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Ojinaga	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Panama	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Pangnirtung	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Paramaribo	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Phoenix	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Port_of_Spain	no	128200	23952	differs from 1850-01-01 on 23952 days; first 1850-01-01
+America/Port-au-Prince	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Porto_Acre	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Porto_Velho	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Puerto_Rico	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Punta_Arenas	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Rainy_River	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Rankin_Inlet	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Recife	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Regina	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Resolute	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Rio_Branco	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Santa_Isabel	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Santarem	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Santiago	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Santo_Domingo	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Sao_Paulo	no	128200	1	differs from 1850-01-01 on 1 days; first 1965-03-31
+America/Scoresbysund	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Shiprock	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Sitka	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/St_Barthelemy	no	128200	23952	differs from 1850-01-01 on 23952 days; first 1850-01-01
+America/St_Johns	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/St_Kitts	no	128200	23952	differs from 1850-01-01 on 23952 days; first 1850-01-01
+America/St_Lucia	no	128200	23891	differs from 1850-01-01 on 23891 days; first 1850-01-01
+America/St_Thomas	no	128200	23707	differs from 1850-01-01 on 23707 days; first 1850-01-01
+America/St_Vincent	no	128200	23891	differs from 1850-01-01 on 23891 days; first 1850-01-01
+America/Swift_Current	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Tegucigalpa	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Thule	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Thunder_Bay	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Tijuana	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Toronto	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Tortola	no	128200	23707	differs from 1850-01-01 on 23707 days; first 1850-01-01
+America/Vancouver	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Virgin	no	128200	23707	differs from 1850-01-01 on 23707 days; first 1850-01-01
+America/Whitehorse	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Winnipeg	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Yakutat	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+America/Yellowknife	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Antarctica/Casey	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Antarctica/Davis	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Antarctica/DumontDUrville	no	128200	37183	differs from 1850-01-01 on 37183 days; first 1850-01-01
+Antarctica/Macquarie	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Antarctica/Mawson	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Antarctica/McMurdo	no	128200	38716	differs from 1850-01-01 on 38716 days; first 1850-01-01
+Antarctica/Palmer	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Antarctica/Rothera	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Antarctica/Syowa	no	128200	39110	differs from 1850-01-01 on 39110 days; first 1850-01-01
+Antarctica/Troll	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Antarctica/Vostok	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Arctic/Longyearbyen	no	128200	19024	differs from 1850-01-01 on 19024 days; first 1850-01-01
+Asia/Aden	no	128200	36525	differs from 1850-01-01 on 36525 days; first 1850-01-01
+Asia/Almaty	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Amman	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Anadyr	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Aqtau	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Aqtobe	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Ashgabat	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Atyrau	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Baghdad	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Bahrain	no	128200	34333	differs from 1850-01-01 on 34333 days; first 1850-01-01
+Asia/Baku	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Bangkok	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Barnaul	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Beirut	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Bishkek	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Brunei	no	128200	29751	differs from 1850-01-01 on 29751 days; first 1850-01-01
+Asia/Chita	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Choibalsan	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Chongqing	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Colombo	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Damascus	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Dhaka	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Dili	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Dubai	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Dushanbe	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Famagusta	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Gaza	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Harbin	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Hebron	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Ho_Chi_Minh	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Hong_Kong	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Hovd	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Irkutsk	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Istanbul	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Jakarta	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Jayapura	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Jerusalem	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Kabul	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Kamchatka	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Karachi	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Kashgar	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Kathmandu	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Khandyga	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Kolkata	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Krasnoyarsk	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Kuala_Lumpur	no	128200	18628	differs from 1850-01-01 on 18628 days; first 1850-01-01
+Asia/Kuching	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Kuwait	no	128200	36524	differs from 1850-01-01 on 36524 days; first 1850-01-01
+Asia/Macau	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Magadan	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Makassar	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Manila	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Muscat	no	128200	25567	differs from 1850-01-01 on 25567 days; first 1850-01-01
+Asia/Nicosia	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Novokuznetsk	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Novosibirsk	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Omsk	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Oral	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Phnom_Penh	no	128200	26633	differs from 1850-01-01 on 26633 days; first 1850-01-01
+Asia/Pontianak	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Pyongyang	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Qatar	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Qostanay	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Qyzylorda	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Riyadh	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Sakhalin	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Samarkand	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Seoul	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Shanghai	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Singapore	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Srednekolymsk	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Taipei	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Tashkent	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Tbilisi	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Tehran	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Tel_Aviv	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Thimphu	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Tokyo	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Tomsk	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Ulaanbaatar	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Urumqi	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Ust-Nera	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Vientiane	no	128200	29568	differs from 1850-01-01 on 29568 days; first 1850-01-01
+Asia/Vladivostok	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Yakutsk	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Yangon	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Yekaterinburg	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Asia/Yerevan	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Atlantic/Azores	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Atlantic/Bermuda	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Atlantic/Canary	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Atlantic/Cape_Verde	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Atlantic/Faroe	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Atlantic/Jan_Mayen	no	128200	19024	differs from 1850-01-01 on 19024 days; first 1850-01-01
+Atlantic/Madeira	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Atlantic/Reykjavik	no	128200	36173	differs from 1850-01-01 on 36173 days; first 1850-01-01
+Atlantic/South_Georgia	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Atlantic/St_Helena	no	128200	36890	differs from 1850-01-01 on 36890 days; first 1850-01-01
+Atlantic/Stanley	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Adelaide	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Brisbane	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Broken_Hill	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Canberra	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Currie	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Darwin	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Eucla	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Hobart	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Lindeman	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Lord_Howe	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Melbourne	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Perth	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Sydney	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Australia/Yancowinna	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+CET	no	128200	27705	differs from 1850-01-01 on 27705 days; first 1850-01-01
+CST6CDT	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+EET	no	128200	25271	differs from 1850-01-01 on 25271 days; first 1850-01-01
+EST	no	128200	21296	differs from 1850-01-01 on 21296 days; first 1850-01-01
+EST5EDT	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-0	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-1	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-10	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-11	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-12	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-13	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-14	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-2	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-3	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-4	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-5	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-6	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-7	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-8	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT-9	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT+0	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT+1	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT+10	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT+11	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT+12	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT+2	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT+3	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT+4	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT+5	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT+6	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT+7	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT+8	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT+9	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/GMT0	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/Greenwich	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/UCT	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/Universal	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/UTC	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Etc/Zulu	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Amsterdam	no	128200	33168	differs from 1850-01-01 on 33168 days; first 1850-01-01
+Europe/Andorra	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Astrakhan	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Athens	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Belfast	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Belgrade	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Berlin	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Bratislava	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Brussels	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Bucharest	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Budapest	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Busingen	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Chisinau	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Copenhagen	no	128200	17054	differs from 1850-01-01 on 17054 days; first 1850-01-01
+Europe/Dublin	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Gibraltar	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Guernsey	no	128200	23880	differs from 1850-01-01 on 23880 days; first 1850-01-01
+Europe/Helsinki	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Isle_of_Man	no	128200	12142	differs from 1850-01-01 on 12142 days; first 1850-01-01
+Europe/Istanbul	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Jersey	no	128200	18395	differs from 1850-01-01 on 18395 days; first 1850-01-01
+Europe/Kaliningrad	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Kirov	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Kyiv	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Lisbon	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Ljubljana	no	128200	12455	differs from 1850-01-01 on 12455 days; first 1850-01-01
+Europe/London	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Luxembourg	no	128200	23740	differs from 1850-01-01 on 23740 days; first 1850-01-01
+Europe/Madrid	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Malta	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Mariehamn	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Minsk	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Monaco	no	128200	15990	differs from 1850-01-01 on 15990 days; first 1850-01-01
+Europe/Moscow	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Nicosia	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Oslo	no	128200	19024	differs from 1850-01-01 on 19024 days; first 1850-01-01
+Europe/Paris	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Podgorica	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Prague	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Riga	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Rome	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Samara	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/San_Marino	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Sarajevo	no	128200	12454	differs from 1850-01-01 on 12454 days; first 1850-01-01
+Europe/Saratov	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Simferopol	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Skopje	no	128200	12454	differs from 1850-01-01 on 12454 days; first 1850-01-01
+Europe/Sofia	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Stockholm	no	128200	20831	differs from 1850-01-01 on 20831 days; first 1850-01-01
+Europe/Tallinn	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Tirane	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Tiraspol	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Ulyanovsk	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Vaduz	no	128200	16223	differs from 1850-01-01 on 16223 days; first 1850-01-01
+Europe/Vatican	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Vienna	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Vilnius	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Volgograd	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Warsaw	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Europe/Zagreb	no	128200	12454	differs from 1850-01-01 on 12454 days; first 1850-01-01
+Europe/Zurich	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Factory	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+GMT	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+HST	no	128200	35587	differs from 1850-01-01 on 35587 days; first 1850-01-01
+Indian/Antananarivo	no	128200	33354	differs from 1850-01-01 on 33354 days; first 1850-01-01
+Indian/Chagos	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Indian/Christmas	no	128200	25658	differs from 1850-01-01 on 25658 days; first 1850-01-01
+Indian/Cocos	no	128200	26664	differs from 1850-01-01 on 26664 days; first 1850-01-01
+Indian/Comoro	no	128200	33263	differs from 1850-01-01 on 33263 days; first 1850-01-01
+Indian/Kerguelen	no	128200	40177	differs from 1850-01-01 on 40177 days; first 1850-01-01
+Indian/Mahe	no	128200	25567	differs from 1850-01-01 on 25567 days; first 1850-01-01
+Indian/Maldives	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Indian/Mauritius	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Indian/Mayotte	no	128200	33263	differs from 1850-01-01 on 33263 days; first 1850-01-01
+Indian/Reunion	no	128200	25567	differs from 1850-01-01 on 25567 days; first 1850-01-01
+localtime	no			PostgreSQL or pg_duckdb rejects the zone: (PGDuckDB/DuckAssignTimezone_Cpp) Not implemented Error: Unknown TimeZone 'localtime'!
+MET	no	128200	27705	differs from 1850-01-01 on 27705 days; first 1850-01-01
+MST	no	128200	13849	differs from 1850-01-01 on 13849 days; first 1850-01-01
+MST7MDT	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Apia	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Auckland	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Bougainville	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Chatham	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Chuuk	no	128200	21796	differs from 1850-01-01 on 21796 days; first 1850-01-01
+Pacific/Easter	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Efate	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Fakaofo	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Fiji	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Funafuti	no	128200	18628	differs from 1850-01-01 on 18628 days; first 1850-01-01
+Pacific/Galapagos	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Gambier	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Guadalcanal	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Guam	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Honolulu	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Johnston	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Kanton	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Kiritimati	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Kosrae	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Kwajalein	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Majuro	no	128200	43738	differs from 1850-01-01 on 43738 days; first 1850-01-01
+Pacific/Marquesas	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Midway	no	128200	22370	differs from 1850-01-01 on 22370 days; first 1850-01-01
+Pacific/Nauru	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Niue	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Norfolk	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Noumea	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Pago_Pago	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Palau	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Pitcairn	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Pohnpei	no	128200	27639	differs from 1850-01-01 on 27639 days; first 1850-01-01
+Pacific/Port_Moresby	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Rarotonga	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Saipan	no	128200	33602	differs from 1850-01-01 on 33602 days; first 1850-01-01
+Pacific/Samoa	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Tahiti	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Tarawa	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Tongatapu	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+Pacific/Wake	no	128200	18628	differs from 1850-01-01 on 18628 days; first 1850-01-01
+Pacific/Wallis	no	128200	18628	differs from 1850-01-01 on 18628 days; first 1850-01-01
+Pacific/Yap	no	128200	21796	differs from 1850-01-01 on 21796 days; first 1850-01-01
+posixrules	no			PostgreSQL or pg_duckdb rejects the zone: (PGDuckDB/DuckAssignTimezone_Cpp) Not implemented Error: Unknown TimeZone 'posixrules'!
+PST8PDT	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+UTC	yes	128200	0	every day 1850-01-01..2200-12-31 agrees
+WET	no	128200	36358	differs from 1850-01-01 on 36358 days; first 1850-01-01

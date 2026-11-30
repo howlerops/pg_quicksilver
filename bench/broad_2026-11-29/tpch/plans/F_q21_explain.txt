@@ -1,0 +1,37 @@
+Limit  (cost=179505.12..179505.12 rows=1 width=34)
+  ->  Sort  (cost=179505.12..179505.12 rows=1 width=34)
+        Sort Key: (count(*)) DESC, supplier.s_name
+        ->  GroupAggregate  (cost=179505.09..179505.11 rows=1 width=34)
+              Group Key: supplier.s_name
+              ->  Sort  (cost=179505.09..179505.09 rows=1 width=26)
+                    Sort Key: supplier.s_name
+                    ->  Nested Loop  (cost=1361.32..179505.08 rows=1 width=26)
+                          ->  Nested Loop Semi Join  (cost=1360.89..179504.57 rows=1 width=42)
+                                ->  Gather  (cost=1360.46..179503.49 rows=1 width=38)
+                                      Workers Planned: 2
+                                      ->  Nested Loop Anti Join  (cost=360.46..178503.39 rows=1 width=38)
+                                            ->  Hash Join  (cost=360.02..156611.79 rows=33327 width=38)
+                                                  Hash Cond: (l1.l_suppkey = supplier.s_suppkey)
+                                                  ->  Parallel Seq Scan on lineitem l1  (cost=0.00..152794.09 rows=833176 width=12)
+                                                        Filter: (l_receiptdate > l_commitdate)
+                                                  ->  Hash  (cost=355.02..355.02 rows=400 width=30)
+                                                        ->  Hash Join  (cost=1.32..355.02 rows=400 width=30)
+                                                              Hash Cond: (supplier.s_nationkey = nation.n_nationkey)
+                                                              ->  Seq Scan on supplier  (cost=0.00..323.00 rows=10000 width=34)
+                                                              ->  Hash  (cost=1.31..1.31 rows=1 width=4)
+                                                                    ->  Seq Scan on nation  (cost=0.00..1.31 rows=1 width=4)
+                                                                          Filter: (n_name = 'SAUDI ARABIA'::bpchar)
+                                            ->  Index Scan using lineitem_l_orderkey_l_linenumber_key on lineitem l3  (cost=0.43..1.10 rows=6 width=12)
+                                                  Index Cond: (l_orderkey = l1.l_orderkey)
+                                                  Filter: ((l_receiptdate > l_commitdate) AND (l_suppkey <> l1.l_suppkey))
+                                ->  Index Scan using lineitem_l_orderkey_l_linenumber_key on lineitem l2  (cost=0.43..1.06 rows=17 width=12)
+                                      Index Cond: (l_orderkey = l1.l_orderkey)
+                                      Filter: (l_suppkey <> l1.l_suppkey)
+                          ->  Index Scan using orders_pkey on orders  (cost=0.43..0.51 rows=1 width=8)
+                                Index Cond: (o_orderkey = l1.l_orderkey)
+                                Filter: (o_orderstatus = 'F'::bpchar)
+JIT:
+  Functions: 44
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: operator pg_catalog.=(character,character) and 3 more

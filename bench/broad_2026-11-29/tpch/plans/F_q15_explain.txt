@@ -1,0 +1,24 @@
+Nested Loop  (cost=164615.98..165147.37 rows=50 width=103)
+  CTE revenue
+    ->  Finalize GroupAggregate  (cost=161787.85..164391.13 rows=9980 width=36)
+          Group Key: lineitem.l_suppkey
+          ->  Gather Merge  (cost=161787.85..164116.68 rows=19960 width=36)
+                Workers Planned: 2
+                ->  Sort  (cost=160787.83..160812.78 rows=9980 width=36)
+                      Sort Key: lineitem.l_suppkey
+                      ->  Partial HashAggregate  (cost=160000.17..160124.92 rows=9980 width=36)
+                            Group Key: lineitem.l_suppkey
+                            ->  Parallel Seq Scan on lineitem  (cost=0.00..159042.91 rows=95726 width=16)
+                                  Filter: ((l_shipdate >= '1996-01-01'::date) AND (l_shipdate < '1996-04-01'::date))
+  InitPlan 2
+    ->  Aggregate  (cost=224.55..224.56 rows=1 width=32)
+          ->  CTE Scan on revenue revenue_1  (cost=0.00..199.60 rows=9980 width=32)
+  ->  CTE Scan on revenue  (cost=0.00..224.55 rows=50 width=36)
+        Filter: (total_revenue = (InitPlan 2).col1)
+  ->  Index Scan using supplier_pkey on supplier  (cost=0.29..6.14 rows=1 width=71)
+        Index Cond: (s_suppkey = revenue.supplier_no)
+JIT:
+  Functions: 19
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: feature cte and 3 more

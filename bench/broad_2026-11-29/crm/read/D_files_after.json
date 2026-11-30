@@ -1,0 +1,169 @@
+{
+ "tables": {
+  "crm.users": {
+   "base": {
+    "files": 1,
+    "bytes": 8879
+   },
+   "delta": {
+    "files": 0,
+    "bytes": 0
+   },
+   "dv": {
+    "files": 0,
+    "bytes": 0
+   },
+   "index": {
+    "files": 1,
+    "bytes": 5688
+   },
+   "data_files": 1,
+   "delete_files": 0
+  },
+  "crm.accounts": {
+   "base": {
+    "files": 1,
+    "bytes": 18070539
+   },
+   "delta": {
+    "files": 15,
+    "bytes": 3114961
+   },
+   "dv": {
+    "files": 28,
+    "bytes": 72743
+   },
+   "index": {
+    "files": 1,
+    "bytes": 5600088
+   },
+   "data_files": 16,
+   "delete_files": 28
+  },
+  "crm.contacts": {
+   "base": {
+    "files": 2,
+    "bytes": 125015334
+   },
+   "delta": {
+    "files": 15,
+    "bytes": 8263058
+   },
+   "dv": {
+    "files": 28,
+    "bytes": 139495
+   },
+   "index": {
+    "files": 1,
+    "bytes": 21260264
+   },
+   "data_files": 17,
+   "delete_files": 28
+  },
+  "crm.opportunities": {
+   "base": {
+    "files": 2,
+    "bytes": 40054913
+   },
+   "delta": {
+    "files": 14,
+    "bytes": 2055921
+   },
+   "dv": {
+    "files": 26,
+    "bytes": 71037
+   },
+   "index": {
+    "files": 1,
+    "bytes": 8400088
+   },
+   "data_files": 16,
+   "delete_files": 26
+  },
+  "crm.activities": {
+   "base": {
+    "files": 1,
+    "bytes": 261083058
+   },
+   "delta": {
+    "files": 15,
+    "bytes": 12196988
+   },
+   "dv": {
+    "files": 27,
+    "bytes": 110355
+   },
+   "index": {
+    "files": 1,
+    "bytes": 98708572
+   },
+   "data_files": 16,
+   "delete_files": 27
+  },
+  "crm.opportunity_stage_history": {
+   "base": {
+    "files": 1,
+    "bytes": 19811490
+   },
+   "delta": {
+    "files": 12,
+    "bytes": 259699
+   },
+   "dv": {
+    "files": 0,
+    "bytes": 0
+   },
+   "index": {
+    "files": 1,
+    "bytes": 22526708
+   },
+   "data_files": 13,
+   "delete_files": 0
+  },
+  "crm.tags": {
+   "base": {
+    "files": 1,
+    "bytes": 12287
+   },
+   "delta": {
+    "files": 15,
+    "bytes": 131122
+   },
+   "dv": {
+    "files": 0,
+    "bytes": 0
+   },
+   "index": {
+    "files": 1,
+    "bytes": 14088
+   },
+   "data_files": 16,
+   "delete_files": 0
+  },
+  "crm.account_tags": {
+   "base": {
+    "files": 1,
+    "bytes": 13296785
+   },
+   "delta": {
+    "files": 0,
+    "bytes": 0
+   },
+   "dv": {
+    "files": 0,
+    "bytes": 0
+   },
+   "index": {
+    "files": 1,
+    "bytes": 10720812
+   },
+   "data_files": 1,
+   "delete_files": 0
+  }
+ },
+ "mirror_total_files": 388,
+ "mirror_total_bytes": 1178347477,
+ "mirror_data_files": 96,
+ "mirror_delete_files": 109,
+ "ducklake_catalog_files": 158
+}

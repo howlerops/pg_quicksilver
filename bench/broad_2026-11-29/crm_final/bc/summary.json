@@ -1,0 +1,162 @@
+{
+ "B": {
+  "i_defaults": {
+   "n": 45,
+   "pct_mirror_all": 0.0,
+   "n_routable": 35,
+   "pct_mirror_routable": 0.0,
+   "median_ms_mirror": null,
+   "median_ms_heap": 453.1,
+   "median_ms_routable_mirror": null,
+   "heap_reasons": {
+    "mirror is not fresh enough": 35,
+    "construct not on the allowlist": 10
+   },
+   "errors": 0
+  },
+  "ii_max_lag_1MB": {
+   "n": 45,
+   "pct_mirror_all": 0.0,
+   "n_routable": 35,
+   "pct_mirror_routable": 0.0,
+   "median_ms_mirror": null,
+   "median_ms_heap": 568.3,
+   "median_ms_routable_mirror": null,
+   "heap_reasons": {
+    "mirror is not fresh enough": 35,
+    "construct not on the allowlist": 10
+   },
+   "errors": 0
+  },
+  "iii_max_lag_16MB": {
+   "n": 45,
+   "pct_mirror_all": 53.3,
+   "n_routable": 35,
+   "pct_mirror_routable": 68.6,
+   "median_ms_mirror": 308.2,
+   "median_ms_heap": 266.6,
+   "median_ms_routable_mirror": 308.2,
+   "heap_reasons": {
+    "mirror is not fresh enough": 11,
+    "construct not on the allowlist": 10
+   },
+   "errors": 0
+  },
+  "iv_max_lag_256MB": {
+   "n": 45,
+   "pct_mirror_all": 77.8,
+   "n_routable": 35,
+   "pct_mirror_routable": 100.0,
+   "median_ms_mirror": 211.2,
+   "median_ms_heap": 1131.3,
+   "median_ms_routable_mirror": 211.2,
+   "heap_reasons": {
+    "construct not on the allowlist": 10
+   },
+   "errors": 0
+  },
+  "v_defaults_wait_500ms": {
+   "n": 45,
+   "pct_mirror_all": 0.0,
+   "n_routable": 35,
+   "pct_mirror_routable": 0.0,
+   "median_ms_mirror": null,
+   "median_ms_heap": 878.0,
+   "median_ms_routable_mirror": null,
+   "heap_reasons": {
+    "mirror is not fresh enough": 35,
+    "construct not on the allowlist": 10
+   },
+   "errors": 0
+  },
+  "vi_max_lag_16MB_wait_500ms": {
+   "n": 45,
+   "pct_mirror_all": 75.6,
+   "n_routable": 35,
+   "pct_mirror_routable": 97.1,
+   "median_ms_mirror": 229.9,
+   "median_ms_heap": 1760.1,
+   "median_ms_routable_mirror": 229.9,
+   "heap_reasons": {
+    "construct not on the allowlist": 10,
+    "mirror is not fresh enough": 1
+   },
+   "errors": 0
+  },
+  "heap_under_load": {
+   "n": 27,
+   "pct_mirror_all": 0.0,
+   "n_routable": 21,
+   "pct_mirror_routable": 0.0,
+   "median_ms_mirror": null,
+   "median_ms_heap": 398.1,
+   "median_ms_routable_mirror": null,
+   "heap_reasons": {
+    "quicksilver.route = heap": 27
+   },
+   "errors": 0
+  }
+ },
+ "samples": {
+  "n": 143,
+  "lag_seconds_max": 19.446,
+  "lag_seconds_median": 1.8,
+  "lag_bytes_max": 52653855.0,
+  "readyz_non200": 0,
+  "readyz_samples": 143,
+  "sidecar_rss_kb_max": 554540,
+  "sidecar_hwm_kb_max": 586480,
+  "mirror_files_max": 9650,
+  "mirror_files_last": 4947,
+  "mirror_bytes_max": 1652192597,
+  "standby_replay_lag_bytes_max": 2424552,
+  "db_err_samples": 0
+ },
+ "C_max_lag_16MB": {
+  "errors": 0,
+  "mirror_fraction": 0.983,
+  "reasons_heap": {
+   "mirror is not fresh enough": 1
+  },
+  "n": 60,
+  "count_diff_heap_minus_mirror": {
+   "min": -53,
+   "p50": 96,
+   "p90": 231,
+   "max": 298,
+   "zero_share": 0.0
+  },
+  "max_changed_at_diff_s": {
+   "min": -0.25,
+   "p50": 0.452,
+   "p90": 1.143,
+   "max": 1.67
+  }
+ },
+ "C2_strict_default": {
+  "ticks": 60,
+  "errors": 0,
+  "mirror_fraction": 0.0,
+  "violations": 0,
+  "violation_examples": [],
+  "reasons_heap": {
+   "mirror is not fresh enough": 60
+  },
+  "count_stats_routed_minus_heap_before": {
+   "n": 60,
+   "count_diff_heap_minus_mirror": {
+    "min": -61,
+    "p50": -26,
+    "p90": -10,
+    "max": 0,
+    "zero_share": 0.017
+   },
+   "max_changed_at_diff_s": {
+    "min": -0.23,
+    "p50": -0.131,
+    "p90": -0.065,
+    "max": 0.0
+   }
+  }
+ }
+}

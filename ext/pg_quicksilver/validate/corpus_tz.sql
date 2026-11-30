@@ -51,3 +51,17 @@ SELECT date_trunc('year', c.created_at) AS y, date_trunc('month', o.created_at) 
 SELECT date_trunc('day', created_at) AS d, count(*) FROM public.orders WHERE created_at >= '2024-01-03 00:00:00+00' AND created_at < '2024-01-06 00:00:00+00' GROUP BY 1 ORDER BY 1;
 -- @id tz-024
 SELECT date_trunc('quarter', tz) AS q, min(tz), max(tz) FROM t_time GROUP BY 1 ORDER BY 1;
+-- @id tz-030
+SELECT id, d::timestamptz AS dt FROM t_time WHERE id BETWEEN 9001 AND 9016 OR id <= 40 ORDER BY id;
+-- @id tz-031
+SELECT date_trunc('month', d) AS m, count(*) FROM t_time GROUP BY 1 ORDER BY 1;
+-- @id tz-032
+SELECT id, d FROM t_time WHERE d >= date '2024-02-29' - interval '1 day' AND (id BETWEEN 9001 AND 9016 OR id <= 40) ORDER BY id;
+-- @id tz-033
+SELECT id, tz FROM t_time WHERE tz >= timestamptz '2024-06-01 00:00:00+00' - interval '1 month' AND (id BETWEEN 9001 AND 9016 OR id <= 40) ORDER BY id;
+-- @id tz-034
+SELECT id FROM t_time WHERE d < tz AND (id BETWEEN 9001 AND 9016 OR id <= 40) ORDER BY id;
+-- @id tz-035
+SELECT id, tz FROM t_time WHERE tz >= now() - interval '1000 years' AND (id BETWEEN 9001 AND 9016 OR id <= 40) ORDER BY id;
+-- @id tz-036
+SELECT count(*) FROM t_time WHERE d <= current_date AND id < 9000;

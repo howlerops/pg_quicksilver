@@ -1,0 +1,107 @@
+Finalize GroupAggregate  (cost=185025.44..185038.00 rows=94 width=90) (actual time=1647.983..1746.753 rows=175 loops=1)
+  Output: nation.n_name, (EXTRACT(year FROM orders.o_orderdate)), sum(((lineitem.l_extendedprice * ('1'::numeric - lineitem.l_discount)) - (partsupp.ps_supplycost * lineitem.l_quantity)))
+  Group Key: nation.n_name, (EXTRACT(year FROM orders.o_orderdate))
+  ->  Gather Merge  (cost=185025.44..185035.81 rows=78 width=90) (actual time=1647.221..1746.056 rows=525 loops=1)
+        Output: nation.n_name, (EXTRACT(year FROM orders.o_orderdate)), (PARTIAL sum(((lineitem.l_extendedprice * ('1'::numeric - lineitem.l_discount)) - (partsupp.ps_supplycost * lineitem.l_quantity))))
+        Workers Planned: 2
+        Workers Launched: 2
+        ->  Partial GroupAggregate  (cost=184025.42..184026.78 rows=39 width=90) (actual time=1566.502..1639.737 rows=175 loops=3)
+              Output: nation.n_name, (EXTRACT(year FROM orders.o_orderdate)), PARTIAL sum(((lineitem.l_extendedprice * ('1'::numeric - lineitem.l_discount)) - (partsupp.ps_supplycost * lineitem.l_quantity)))
+              Group Key: nation.n_name, (EXTRACT(year FROM orders.o_orderdate))
+              Worker 0:  actual time=1560.940..1644.161 rows=175 loops=1
+                JIT:
+                  Functions: 48
+                  Options: Inlining false, Optimization false, Expressions true, Deforming true
+                  Timing: Generation 1.864 ms (Deform 0.883 ms), Inlining 0.000 ms, Optimization 1.151 ms, Emission 19.927 ms, Total 22.943 ms
+              Worker 1:  actual time=1554.867..1613.489 rows=175 loops=1
+                JIT:
+                  Functions: 48
+                  Options: Inlining false, Optimization false, Expressions true, Deforming true
+                  Timing: Generation 1.802 ms (Deform 0.794 ms), Inlining 0.000 ms, Optimization 1.005 ms, Emission 17.381 ms, Total 20.187 ms
+              ->  Sort  (cost=184025.42..184025.52 rows=39 width=81) (actual time=1566.153..1591.571 rows=106468 loops=3)
+                    Output: nation.n_name, (EXTRACT(year FROM orders.o_orderdate)), lineitem.l_extendedprice, lineitem.l_discount, partsupp.ps_supplycost, lineitem.l_quantity
+                    Sort Key: nation.n_name, (EXTRACT(year FROM orders.o_orderdate)) DESC
+                    Sort Method: external merge  Disk: 6936kB
+                    Worker 0:  actual time=1560.589..1589.680 rows=115509 loops=1
+                      Sort Method: external merge  Disk: 7520kB
+                    Worker 1:  actual time=1554.495..1574.514 rows=97430 loops=1
+                      Sort Method: external merge  Disk: 6344kB
+                    ->  Hash Join  (cost=159835.59..184024.39 rows=39 width=81) (actual time=655.111..1492.529 rows=106468 loops=3)
+                          Output: nation.n_name, EXTRACT(year FROM orders.o_orderdate), lineitem.l_extendedprice, lineitem.l_discount, partsupp.ps_supplycost, lineitem.l_quantity
+                          Inner Unique: true
+                          Hash Cond: (supplier.s_nationkey = nation.n_nationkey)
+                          Worker 0:  actual time=647.421..1488.732 rows=115509 loops=1
+                          Worker 1:  actual time=644.724..1473.388 rows=97430 loops=1
+                          ->  Nested Loop  (cost=159834.02..184022.60 rows=39 width=31) (actual time=634.617..1437.143 rows=106468 loops=3)
+                                Output: lineitem.l_extendedprice, lineitem.l_discount, lineitem.l_quantity, supplier.s_nationkey, partsupp.ps_supplycost, orders.o_orderdate
+                                Inner Unique: true
+                                Worker 0:  actual time=626.370..1433.933 rows=115509 loops=1
+                                Worker 1:  actual time=626.474..1419.543 rows=97430 loops=1
+                                ->  Nested Loop  (cost=159833.60..184004.44 rows=39 width=35) (actual time=634.565..931.627 rows=106468 loops=3)
+                                      Output: lineitem.l_extendedprice, lineitem.l_discount, lineitem.l_quantity, lineitem.l_orderkey, supplier.s_nationkey, partsupp.ps_supplycost
+                                      Inner Unique: true
+                                      Worker 0:  actual time=626.319..918.666 rows=115509 loops=1
+                                      Worker 1:  actual time=626.395..922.427 rows=97430 loops=1
+                                      ->  Parallel Hash Join  (cost=159833.31..183992.64 rows=39 width=39) (actual time=634.515..767.939 rows=106468 loops=3)
+                                            Output: lineitem.l_extendedprice, lineitem.l_discount, lineitem.l_quantity, lineitem.l_suppkey, lineitem.l_orderkey, partsupp.ps_supplycost, partsupp.ps_suppkey
+                                            Hash Cond: ((partsupp.ps_suppkey = lineitem.l_suppkey) AND (partsupp.ps_partkey = lineitem.l_partkey))
+                                            Worker 0:  actual time=626.270..760.389 rows=115509 loops=1
+                                            Worker 1:  actual time=626.334..756.180 rows=97430 loops=1
+                                            ->  Parallel Seq Scan on public.partsupp  (cost=0.00..21663.53 rows=332752 width=14) (actual time=0.037..47.695 rows=266667 loops=3)
+                                                  Output: partsupp.ps_partkey, partsupp.ps_suppkey, partsupp.ps_availqty, partsupp.ps_supplycost, partsupp.ps_comment, partsupp.ps_key
+                                                  Worker 0:  actual time=0.069..48.058 rows=270860 loops=1
+                                                  Worker 1:  actual time=0.015..49.304 rows=234224 loops=1
+                                            ->  Parallel Hash  (cost=158318.42..158318.42 rows=100993 width=37) (actual time=537.437..537.443 rows=106468 loops=3)
+                                                  Output: part.p_partkey, lineitem.l_extendedprice, lineitem.l_discount, lineitem.l_quantity, lineitem.l_suppkey, lineitem.l_partkey, lineitem.l_orderkey
+                                                  Buckets: 131072 (originally 262144)  Batches: 8 (originally 1)  Memory Usage: 3904kB
+                                                  Worker 0:  actual time=528.664..528.670 rows=101174 loops=1
+                                                  Worker 1:  actual time=531.377..531.382 rows=99447 loops=1
+                                                  ->  Parallel Hash Join  (cost=5211.75..158318.42 rows=100993 width=37) (actual time=16.584..463.751 rows=106468 loops=3)
+                                                        Output: part.p_partkey, lineitem.l_extendedprice, lineitem.l_discount, lineitem.l_quantity, lineitem.l_suppkey, lineitem.l_partkey, lineitem.l_orderkey
+                                                        Inner Unique: true
+                                                        Hash Cond: (lineitem.l_partkey = part.p_partkey)
+                                                        Worker 0:  actual time=7.768..456.212 rows=101174 loops=1
+                                                        Worker 1:  actual time=10.643..458.797 rows=99447 loops=1
+                                                        ->  Parallel Seq Scan on public.lineitem  (cost=0.00..146545.27 rows=2499527 width=33) (actual time=0.030..219.618 rows=2000405 loops=3)
+                                                              Output: lineitem.l_orderkey, lineitem.l_partkey, lineitem.l_suppkey, lineitem.l_linenumber, lineitem.l_quantity, lineitem.l_extendedprice, lineitem.l_discount, lineitem.l_tax, lineitem.l_returnflag, lineitem.l_linestatus, lineitem.l_shipdate, lineitem.l_commitdate, lineitem.l_receiptdate, lineitem.l_shipinstruct, lineitem.l_shipmode, lineitem.l_comment, lineitem.l_key
+                                                              Worker 0:  actual time=0.040..220.700 rows=1901644 loops=1
+                                                              Worker 1:  actual time=0.036..220.002 rows=1865396 loops=1
+                                                        ->  Parallel Hash  (cost=5169.67..5169.67 rows=3367 width=4) (actual time=16.451..16.452 rows=3555 loops=3)
+                                                              Output: part.p_partkey
+                                                              Buckets: 16384 (originally 8192)  Batches: 1 (originally 1)  Memory Usage: 672kB
+                                                              Worker 0:  actual time=7.654..7.656 rows=1604 loops=1
+                                                              Worker 1:  actual time=10.485..10.486 rows=1660 loops=1
+                                                              ->  Parallel Seq Scan on public.part  (cost=0.00..5169.67 rows=3367 width=4) (actual time=0.060..13.980 rows=3555 loops=3)
+                                                                    Output: part.p_partkey
+                                                                    Filter: ((part.p_name)::text ~~ '%green%'::text)
+                                                                    Rows Removed by Filter: 63112
+                                                                    Worker 0:  actual time=0.040..6.779 rows=1604 loops=1
+                                                                    Worker 1:  actual time=0.096..7.841 rows=1660 loops=1
+                                      ->  Index Scan using supplier_pkey on public.supplier  (cost=0.29..0.30 rows=1 width=8) (actual time=0.001..0.001 rows=1 loops=319404)
+                                            Output: supplier.s_suppkey, supplier.s_name, supplier.s_address, supplier.s_nationkey, supplier.s_phone, supplier.s_acctbal, supplier.s_comment
+                                            Index Cond: (supplier.s_suppkey = lineitem.l_suppkey)
+                                            Worker 0:  actual time=0.001..0.001 rows=1 loops=115509
+                                            Worker 1:  actual time=0.001..0.001 rows=1 loops=97430
+                                ->  Index Scan using orders_pkey on public.orders  (cost=0.43..0.47 rows=1 width=12) (actual time=0.004..0.004 rows=1 loops=319404)
+                                      Output: orders.o_orderkey, orders.o_custkey, orders.o_orderstatus, orders.o_totalprice, orders.o_orderdate, orders.o_orderpriority, orders.o_clerk, orders.o_shippriority, orders.o_comment
+                                      Index Cond: (orders.o_orderkey = lineitem.l_orderkey)
+                                      Worker 0:  actual time=0.004..0.004 rows=1 loops=115509
+                                      Worker 1:  actual time=0.005..0.005 rows=1 loops=97430
+                          ->  Hash  (cost=1.25..1.25 rows=25 width=30) (actual time=20.462..20.463 rows=25 loops=3)
+                                Output: nation.n_name, nation.n_nationkey
+                                Buckets: 1024  Batches: 1  Memory Usage: 10kB
+                                Worker 0:  actual time=21.017..21.018 rows=25 loops=1
+                                Worker 1:  actual time=18.207..18.208 rows=25 loops=1
+                                ->  Seq Scan on public.nation  (cost=0.00..1.25 rows=25 width=30) (actual time=20.428..20.434 rows=25 loops=3)
+                                      Output: nation.n_name, nation.n_nationkey
+                                      Worker 0:  actual time=20.981..20.987 rows=25 loops=1
+                                      Worker 1:  actual time=18.176..18.181 rows=25 loops=1
+Query Identifier: -3290871196647681786
+Planning Time: 2.124 ms
+JIT:
+  Functions: 147
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+  Timing: Generation 5.743 ms (Deform 2.694 ms), Inlining 0.000 ms, Optimization 3.337 ms, Emission 58.440 ms, Total 67.520 ms
+Execution Time: 1750.540 ms
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: operator pg_catalog.=(character,character) and 6 more

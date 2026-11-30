@@ -102,13 +102,15 @@ REVOKE ALL ON quicksilver.sidecar_claims FROM PUBLIC;
 --             in finite_columns. Not used by any shipped row (docs/40).
 --   cmp       operator: a comparison. A bare literal or a cmp_only cast is
 --             exact as its direct operand.
---   cmp_only  function: exact only as the direct operand of a cmp operator.
+--   cmp_only  function: exact only as the direct operand of a cmp operator, or
+--             of numeric + - * (the router casts it to DECIMAL(p,0): see
+--             qs_widen_mutator, docs/40 "Exact numeric").
 --   io        cast: also as an I/O conversion.
 --   errors    PostgreSQL can raise an error from it (integer overflow) that the
 --             mirror's optimizer may never evaluate. Routed only under
 --             quicksilver.tolerate_lost_errors.
 CREATE TABLE quicksilver.allowlist (
-    kind         text NOT NULL CHECK (kind IN ('type','operator','function','aggregate','window','cast','node','feature','timezone')),
+    kind         text NOT NULL CHECK (kind IN ('type','operator','function','aggregate','window','cast','node','feature','timezone','timezone_date')),
     ident        text NOT NULL,
     collation_rule text NOT NULL DEFAULT 'none' CHECK (collation_rule IN ('none','any','deterministic','c')),
     volatility   text NOT NULL DEFAULT 'immutable' CHECK (volatility IN ('immutable','stable','volatile')),
@@ -288,6 +290,7 @@ FROM (VALUES
   ('function', 'int8(integer)', 'none', '{}'),
   ('function', '"numeric"(smallint)', 'none', '{cmp_only}'),
   ('function', '"numeric"(integer)', 'none', '{cmp_only}'),
+  ('function', '"numeric"(bigint)', 'none', '{cmp_only}'),
   -- aggregates
   ('aggregate', 'count()', 'none', '{}'),
   ('aggregate', 'count("any")', 'any', '{}'),
@@ -333,6 +336,33 @@ INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verifie
 SELECT 'operator', format('%s(text,text)', op), 'c', '{cmp}', 'docs/40 equality harness, pg_duckdb 1.2.0'
 FROM unnest(ARRAY['<','<=','>','>=']) op;
 
+-- character(n) (bpchar). The engine holds the trimmed value (qs_build_mirror_body): PostgreSQL's
+-- bpchar comparison ignores trailing blanks, so comparing the trimmed values is the same comparison.
+-- Equality under a deterministic collation, ordering only under C, as for text. The output is re-padded
+-- by the router (qs_analyse); constants and parameters with trailing blanks are refused in the walker.
+-- Not here, on purpose: LIKE, regular expressions and octet_length, which PostgreSQL applies to the
+-- padded value ('ab' LIKE on a char(5) holding 'ab   ' is false), and min/max, whose result is padded.
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by)
+SELECT 'operator', format('%s(character,character)', op), CASE WHEN op IN ('=', '<>') THEN 'deterministic' ELSE 'c' END,
+       '{cmp}', 'sql/charcast.sql: routed and identical on the heap'
+FROM unnest(ARRAY['=','<>','<','<=','>','>=']) op;
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('type', 'character', 'none', '{}', 'sql/charcast.sql: routed and identical on the heap'),
+  -- bpchar -> text: the function PostgreSQL applies (it strips the trailing blanks)
+  ('function', 'text(character)', 'any', '{}', 'sql/charcast.sql: routed and identical on the heap'),
+  -- varchar(n): the engine's text; the cast to text is binary (RelabelType)
+  ('type', 'character varying', 'none', '{}', 'sql/charcast.sql: routed and identical on the heap'),
+  ('cast', 'character varying->text', 'none', '{}', 'sql/charcast.sql: routed and identical on the heap');
+
+-- substring(text, start[, length]) with constant positions (start at least 1, length at least 0)
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('function', '"substring"(text,integer)', 'any', '{constpos}', 'sql/charcast.sql: routed and identical on the heap'),
+  ('function', '"substring"(text,integer,integer)', 'any', '{constpos}', 'sql/charcast.sql: routed and identical on the heap');
+
+-- NOT LIKE: the negation of the LIKE row above, under the same collation rule
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('operator', '!~~(text,text)', 'deterministic', '{}', 'sql/charcast.sql: routed and identical on the heap');
+
 -- min/max on the ordered types
 INSERT INTO quicksilver.allowlist (kind, ident, verified_by)
 SELECT 'aggregate', format('%s(%s)', f, t), 'docs/40 equality harness, pg_duckdb 1.2.0'
@@ -364,12 +394,72 @@ INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verifie
   ('window', 'row_number()', 'none', '{}', 'validate/widen.py: 4 statements routed and identical, both locales');
 -- END widened by validate/widen.py
 
+-- Non-recursive common table expressions. The walk (qs_walk_query) checks every
+-- CTE body with the same allowlist as the rest of the statement, and the
+-- substitution walk reaches CTE bodies too, so a CTE over a mirror is read from
+-- the mirror. A recursive CTE stays refused ('recursive_cte' is not on the list),
+-- and so does a data-modifying one (modifying_cte). Materialization is the same
+-- for the same deterministic rows, whichever way either engine chooses.
+-- sql/cte.sql, and validate/equality.py over the corpus.
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('feature', 'cte', 'none', '{}', 'validate/covstruct: sql/cte.sql; CTE shapes heap = mirror');
+
+-- DISTINCT aggregates: count(DISTINCT x), sum(DISTINCT x). The walk checks the equality operator of the
+-- argument (qs_check_sortgroup), so an argument whose equality is not on the list is still refused, and
+-- a nondeterministic collation is refused there too. The DuckDB and PostgreSQL equalities agree on every
+-- type the list holds (byte equality for text under a deterministic collation). sql/aggdistinct.sql.
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('feature', 'agg_distinct', 'none', '{}', 'validate/covstruct: sql/aggdistinct.sql; DISTINCT aggregates heap = mirror');
+
+-- uuid ordering: DuckDB orders UUIDs as PostgreSQL does, byte by byte (the top bit is flipped in DuckDB's
+-- representation, which makes the signed comparison the unsigned one). Checked over 85,542 values covering
+-- every first two bytes: validate/covstruct/uuid_order.py (same full order, same comparisons). sql/uuidcmp.sql.
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('operator', '<(uuid,uuid)', 'none', '{cmp}', 'validate/covstruct: sql/uuidcmp.sql; uuid_order.py'),
+  ('operator', '<=(uuid,uuid)', 'none', '{cmp}', 'validate/covstruct: sql/uuidcmp.sql; uuid_order.py'),
+  ('operator', '>(uuid,uuid)', 'none', '{cmp}', 'validate/covstruct: sql/uuidcmp.sql; uuid_order.py'),
+  ('operator', '>=(uuid,uuid)', 'none', '{cmp}', 'validate/covstruct: sql/uuidcmp.sql; uuid_order.py');
+
+-- width_bucket(double precision, ...): DuckDB has no such function, so the router writes it out as the
+-- expression PostgreSQL computes (qs_bucket_case), and admits the call only where that expression is exact
+-- and PostgreSQL raises no error (qs_check_bucket: an integer operand converted to double precision, integral
+-- bounds below 2^31 that differ, a count from 1 to 2^20). float8(integer) is the implicit conversion of the
+-- operand: exact for every integer. sql/widthbucket.sql.
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('function', 'float8(integer)', 'none', '{}', 'validate/covstruct: sql/widthbucket.sql; int4 to double is exact'),
+  ('function', 'width_bucket(double precision,double precision,double precision,integer)', 'none', '{bucket}',
+   'validate/covstruct: sql/widthbucket.sql; rewritten as the PostgreSQL expression');
+
 -- date_trunc(text, timestamptz) reads the session TimeZone (STABLE). Admitted
 -- only with a unit proven in the function walk (qs_unit_proven), and only in a
 -- zone the 'timezone' rows below admit (qs_zone_ok). validate/tz_check.py.
 INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, volatility, options, verified_by) VALUES
   ('function', 'date_trunc(text,timestamp with time zone)', 'any', 'stable', '{zone}',
    'validate/tz_check.py over every pg_timezone_names zone; validate/equality.py');
+
+-- timestamptz(date): a date becomes local midnight in the session TimeZone, as PostgreSQL makes it
+-- (the implicit cast under date_trunc('month', a date), and a date compared with a timestamptz).
+-- Admitted only in a zone the 'timezone_date' rows below admit (qs_check_zone_cast, QS_ZONE_CAST).
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, volatility, options, verified_by) VALUES
+  ('function', 'timestamptz(date)', 'none', 'stable', '{zonecast}',
+   'validate/tz_date.py over every zone; validate/equality.py');
+
+-- date against timestamp, and date against timestamptz, compared as PostgreSQL does: the date is
+-- made a timestamp at midnight (no zone), or a timestamptz at local midnight in the session zone
+-- (the second needs the zone's entry in "timezone_date"). An expression such as
+-- date - interval '1 day' is a timestamp in PostgreSQL, and a date column is compared with it.
+-- timestamp(date) is the cast those comparisons make; it is immutable.
+INSERT INTO quicksilver.allowlist (kind, ident, options, verified_by) VALUES
+  ('function', 'timestamp(date)', '{}', 'validate/corpus_tz.sql (tz-030..tz-034), sql/timefold.sql: equal to the heap');
+INSERT INTO quicksilver.allowlist (kind, ident, options, verified_by)
+SELECT 'operator', format('%s(%s,%s)', op, a, b), '{cmp}', 'validate/corpus_tz.sql (tz-030..tz-034), sql/timefold.sql: equal to the heap'
+FROM unnest(ARRAY['=','<>','<','<=','>','>=']) op,
+     (VALUES ('date', 'timestamp without time zone'), ('timestamp without time zone', 'date')) AS p(a, b);
+INSERT INTO quicksilver.allowlist (kind, ident, volatility, options, verified_by)
+SELECT 'operator', format('%s(%s,%s)', op, a, b), 'stable', '{cmp,zonecast}',
+       'validate/tz_date.py: the zone admits the date cast; validate/corpus_tz.sql (tz-030..tz-034), sql/timefold.sql'
+FROM unnest(ARRAY['=','<>','<','<=','>','>=']) op,
+     (VALUES ('date', 'timestamp with time zone'), ('timestamp with time zone', 'date')) AS p(a, b);
 
 -- BEGIN time zones (validate/tz_check.py): generated; do not edit by hand. Each zone was compared with
 -- date_trunc in PostgreSQL and DuckDB over the instants described there; see
@@ -617,6 +707,379 @@ INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verifie
   ('timezone', 'UTC', 'none', '{hour}', 'validate/tz_check.py: the proven units agree in this zone (results/tz_check.tsv)');
 -- END time zones
 
+-- BEGIN time zones, dates (validate/tz_date.py)
+-- Generated by validate/tz_date.py: do not edit by hand. Each zone was compared with the
+-- date-to-timestamptz cast in PostgreSQL and DuckDB on every day 1850-01-01..2200-12-31; see
+-- validate/results/tz_date.tsv for the zones denied, and why.
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, options, verified_by) VALUES
+  ('timezone_date', 'Africa/Abidjan', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Algiers', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Bissau', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Cairo', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Casablanca', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Ceuta', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/El_Aaiun', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Johannesburg', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Juba', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Khartoum', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Lagos', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Maputo', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Monrovia', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Nairobi', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Ndjamena', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Sao_Tome', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Tripoli', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Tunis', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Africa/Windhoek', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Adak', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Anchorage', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Argentina/Buenos_Aires', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Argentina/Catamarca', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Argentina/Cordoba', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Argentina/Jujuy', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Argentina/La_Rioja', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Argentina/Mendoza', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Argentina/Rio_Gallegos', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Argentina/Salta', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Argentina/San_Juan', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Argentina/San_Luis', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Argentina/Tucuman', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Argentina/Ushuaia', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Asuncion', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Atka', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Bahia_Banderas', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Barbados', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Belize', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Bogota', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Boise', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Cambridge_Bay', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Cancun', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Caracas', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Cayenne', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Chicago', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Chihuahua', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Ciudad_Juarez', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Costa_Rica', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Coyhaique', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Danmarkshavn', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Dawson', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Dawson_Creek', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Denver', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Detroit', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Edmonton', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/El_Salvador', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Ensenada', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Fort_Nelson', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Glace_Bay', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Goose_Bay', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Grand_Turk', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Guatemala', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Guayaquil', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Guyana', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Halifax', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Hermosillo', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Indiana/Indianapolis', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Indiana/Knox', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Indiana/Marengo', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Indiana/Petersburg', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Indiana/Tell_City', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Indiana/Vevay', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Indiana/Vincennes', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Indiana/Winamac', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Inuvik', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Iqaluit', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Jamaica', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Juneau', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Kentucky/Louisville', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Kentucky/Monticello', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/La_Paz', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Lima', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Los_Angeles', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Managua', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Martinique', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Matamoros', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Mazatlan', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Menominee', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Merida', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Metlakatla', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Mexico_City', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Miquelon', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Moncton', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Monterrey', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Montevideo', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Montreal', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/New_York', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Nipigon', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Nome', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/North_Dakota/Beulah', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/North_Dakota/Center', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/North_Dakota/New_Salem', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Nuuk', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Ojinaga', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Panama', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Pangnirtung', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Paramaribo', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Phoenix', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Port-au-Prince', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Puerto_Rico', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Punta_Arenas', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Rainy_River', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Rankin_Inlet', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Regina', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Resolute', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Santa_Isabel', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Santiago', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Santo_Domingo', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Scoresbysund', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Shiprock', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Sitka', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/St_Johns', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Swift_Current', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Tegucigalpa', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Thule', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Thunder_Bay', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Tijuana', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Toronto', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Vancouver', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Whitehorse', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Winnipeg', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Yakutat', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'America/Yellowknife', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Antarctica/Casey', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Antarctica/Davis', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Antarctica/Macquarie', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Antarctica/Mawson', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Antarctica/Palmer', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Antarctica/Rothera', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Antarctica/Troll', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Antarctica/Vostok', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Almaty', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Amman', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Anadyr', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Aqtau', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Aqtobe', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Ashgabat', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Atyrau', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Baghdad', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Baku', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Bangkok', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Barnaul', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Beirut', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Bishkek', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Chita', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Choibalsan', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Chongqing', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Colombo', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Damascus', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Dhaka', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Dili', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Dubai', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Dushanbe', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Famagusta', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Gaza', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Harbin', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Hebron', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Ho_Chi_Minh', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Hong_Kong', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Hovd', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Irkutsk', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Istanbul', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Jakarta', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Jayapura', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Jerusalem', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Kabul', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Kamchatka', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Karachi', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Kashgar', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Kathmandu', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Khandyga', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Kolkata', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Krasnoyarsk', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Kuching', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Macau', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Magadan', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Makassar', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Manila', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Nicosia', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Novokuznetsk', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Novosibirsk', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Omsk', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Oral', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Pontianak', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Pyongyang', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Qatar', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Qostanay', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Qyzylorda', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Riyadh', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Sakhalin', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Samarkand', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Seoul', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Shanghai', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Singapore', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Srednekolymsk', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Taipei', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Tashkent', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Tbilisi', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Tehran', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Tel_Aviv', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Thimphu', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Tokyo', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Tomsk', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Ulaanbaatar', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Urumqi', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Ust-Nera', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Vladivostok', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Yakutsk', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Yangon', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Yekaterinburg', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Asia/Yerevan', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Atlantic/Azores', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Atlantic/Bermuda', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Atlantic/Canary', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Atlantic/Cape_Verde', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Atlantic/Faroe', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Atlantic/Madeira', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Atlantic/South_Georgia', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Atlantic/Stanley', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Adelaide', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Brisbane', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Broken_Hill', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Canberra', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Currie', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Darwin', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Eucla', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Hobart', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Lindeman', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Lord_Howe', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Melbourne', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Perth', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Sydney', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Australia/Yancowinna', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'CST6CDT', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'EST5EDT', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-0', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-1', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-10', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-11', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-12', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-13', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-14', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-2', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-3', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-4', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-5', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-6', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-7', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-8', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT-9', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT+0', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT+1', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT+10', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT+11', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT+12', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT+2', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT+3', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT+4', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT+5', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT+6', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT+7', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT+8', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT+9', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/GMT0', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/Greenwich', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/UCT', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/Universal', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/UTC', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Etc/Zulu', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Andorra', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Astrakhan', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Athens', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Belfast', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Belgrade', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Berlin', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Bratislava', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Brussels', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Bucharest', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Budapest', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Busingen', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Chisinau', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Dublin', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Gibraltar', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Helsinki', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Istanbul', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Kaliningrad', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Kirov', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Kyiv', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Lisbon', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/London', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Madrid', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Malta', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Mariehamn', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Minsk', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Moscow', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Nicosia', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Paris', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Podgorica', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Prague', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Riga', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Rome', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Samara', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/San_Marino', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Saratov', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Simferopol', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Sofia', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Tallinn', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Tirane', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Tiraspol', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Ulyanovsk', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Vatican', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Vienna', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Vilnius', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Volgograd', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Warsaw', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Europe/Zurich', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Factory', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'GMT', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Indian/Chagos', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Indian/Maldives', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Indian/Mauritius', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'MST7MDT', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Apia', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Auckland', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Bougainville', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Chatham', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Easter', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Efate', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Fakaofo', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Fiji', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Galapagos', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Gambier', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Guadalcanal', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Guam', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Honolulu', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Johnston', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Kanton', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Kiritimati', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Kosrae', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Kwajalein', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Marquesas', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Nauru', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Niue', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Norfolk', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Noumea', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Pago_Pago', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Palau', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Pitcairn', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Port_Moresby', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Rarotonga', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Samoa', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Tahiti', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Tarawa', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'Pacific/Tongatapu', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'PST8PDT', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)'),
+  ('timezone_date', 'UTC', 'none', '{}', 'validate/tz_date.py: date to timestamptz agrees on every day (results/tz_date.tsv)');
+-- END time zones, dates
 -- The join domain objects are last in this script on purpose: CREATE EXTENSION
 -- assigns object identifiers in order, so an object created after a new one gets
 -- a different identifier, and a query identifier (which hashes some of them)

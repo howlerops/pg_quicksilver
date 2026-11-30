@@ -250,3 +250,190 @@ SELECT id, si + si, si * si FROM t_num ORDER BY id;
 SELECT id, i * i FROM t_num WHERE id < 9000 ORDER BY id;
 -- @id own-250
 SELECT id, bi * bi FROM t_num WHERE id < 100 ORDER BY id;
+
+-- char(n) and varchar(n) (ex.t_str: ch char(8) with trailing and leading blanks, NULL and '' rows,
+-- multi-byte values; vc varchar(40), kept as written; t text). Routed where the trimmed comparison is
+-- PostgreSQL's bpchar comparison (sql/charcast.sql); the rest must stay on the heap and agree with it.
+-- @id char-001
+SELECT id, ch FROM t_str WHERE ch = 'banana' ORDER BY id;
+-- @id char-002
+SELECT count(*) FROM t_str WHERE ch <> 'banana';
+-- @id char-003
+SELECT id, ch FROM t_str WHERE ch IN ('banana', 'Zebra', 'uber', 'x') ORDER BY id;
+-- @id char-004
+SELECT id, ch FROM t_str WHERE ch = '' ORDER BY id;
+-- @id char-005
+SELECT id, ch FROM t_str WHERE ch IS NULL ORDER BY id;
+-- @id char-006
+SELECT id, ch FROM t_str WHERE id < 40 ORDER BY id;
+-- @id char-007
+SELECT id FROM t_str WHERE ch = t ORDER BY id;
+-- @id char-008
+SELECT id FROM t_str WHERE ch = vc ORDER BY id;
+-- @id char-009
+SELECT id, substring(ch FROM 2 FOR 3), substring(vc FROM 2) FROM t_str WHERE id < 60 ORDER BY id;
+-- @id char-010
+SELECT g, count(*) FROM t_str WHERE ch = 'naive' GROUP BY g ORDER BY g;
+-- @id char-011
+SELECT id, vc FROM t_str WHERE vc LIKE 'User 1%' ORDER BY id;
+-- @id char-012
+SELECT count(*) FROM t_str WHERE vc NOT LIKE '%9';
+-- @id char-013
+SELECT ch, count(*) FROM t_str GROUP BY ch HAVING count(*) > 2;
+-- @id char-014
+SELECT max(ch) FROM t_str;
+-- @id char-015
+SELECT id, length(ch), octet_length(ch) FROM t_str WHERE id < 30 ORDER BY id;
+-- @id char-016
+SELECT id, ch || '!' FROM t_str WHERE id < 30 ORDER BY id;
+-- @id char-017
+SELECT id, ch FROM t_str WHERE id = (SELECT min(id) FROM t_str WHERE ch = 'Zebra') ORDER BY id;
+-- @id char-018
+SELECT a.id, b.id FROM t_str a JOIN t_str b ON a.ch = b.ch AND a.id < b.id WHERE a.id < 300 ORDER BY 1, 2;
+-- @id char-019
+SELECT id, CASE WHEN id % 2 = 0 THEN ch END FROM t_str WHERE id < 40 ORDER BY id;
+-- @id char-020
+SELECT id, ch FROM t_str WHERE ch = 'Zebra   ' ORDER BY id;
+-- @id char-021
+SELECT id, substring(ch FROM 1 FOR 2) FROM t_str WHERE ch = 'Éclair' ORDER BY id;
+-- @id char-022
+SELECT id, vc FROM t_str WHERE vc = 'User 4  ' ORDER BY id;
+-- @id char-023
+SELECT count(*) FROM t_str WHERE ch = 'naïve' OR ch = 'naive';
+-- @id char-024
+SELECT id, ch FROM t_str WHERE ch LIKE 'a%' ORDER BY id;
+
+-- Common table expressions (feature cte): non-recursive, read once and twice, over the 1M-row and exactness tables
+-- @id own-cte-001
+WITH c AS (SELECT customer_id, count(*) AS n, sum(amount) AS s FROM public.orders GROUP BY customer_id) SELECT count(*), sum(n) FROM c;
+-- @id own-cte-002
+WITH c AS (SELECT cust_id, count(*) AS n FROM ex.orders GROUP BY cust_id) SELECT c.n, count(*) FROM c GROUP BY c.n ORDER BY c.n;
+-- @id own-cte-003
+WITH c AS (SELECT id FROM ex.customers WHERE tier IS NOT NULL) SELECT count(*) FROM ex.orders o JOIN c ON c.id = o.cust_id;
+-- @id own-cte-004
+WITH a AS (SELECT id, qty FROM ex.orders), b AS (SELECT qty, count(*) AS n FROM a GROUP BY qty) SELECT qty IS NULL, sum(n) FROM b GROUP BY 1 ORDER BY 1;
+-- @id own-cte-005
+WITH c AS MATERIALIZED (SELECT id, u FROM ex.t_str) SELECT count(*), count(u) FROM c WHERE id > 100;
+-- @id own-cte-006
+SELECT count(*) FROM ex.t_num t WHERE t.id IN (WITH x AS (SELECT id FROM ex.t_num WHERE i > 0) SELECT id FROM x);
+-- @id own-cte-007
+WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 20) SELECT count(*), sum(n) FROM r, ex.customers c WHERE c.id = 1;
+
+-- DISTINCT aggregates (feature agg_distinct): integers, bigint, numeric, uuid, dates, timestamps, text, booleans
+-- @id own-dist-001
+SELECT count(DISTINCT customer_id), count(DISTINCT status), count(DISTINCT created_at) FROM public.orders;
+-- @id own-dist-002
+SELECT sum(DISTINCT amount), count(DISTINCT amount), count(DISTINCT note) FROM public.orders;
+-- @id own-dist-003
+SELECT status, count(DISTINCT customer_id) FROM public.orders GROUP BY status ORDER BY status;
+-- @id own-dist-004
+SELECT count(DISTINCT cust_id), sum(DISTINCT qty), count(DISTINCT placed), count(DISTINCT note) FROM ex.orders;
+-- @id own-dist-005
+SELECT count(DISTINCT n), sum(DISTINCT i), count(DISTINCT bi), count(DISTINCT b), sum(DISTINCT si) FROM ex.t_num;
+-- @id own-dist-006
+SELECT count(DISTINCT u), count(DISTINCT t), count(DISTINCT e) FROM ex.t_str;
+-- @id own-dist-007
+SELECT count(DISTINCT d), count(DISTINCT ts), count(DISTINCT tz) FROM ex.t_time;
+
+-- uuid ordering (operators < <= > >= and ORDER BY on uuid): every value of ex.t_str's u column in order
+-- @id own-uuid-001
+SELECT id, u FROM ex.t_str ORDER BY u, id;
+-- @id own-uuid-002
+SELECT count(*) FROM ex.t_str WHERE u < 'c0000000-0000-0000-0000-000000000000';
+-- @id own-uuid-003
+SELECT count(*) FROM ex.t_str WHERE u >= '40000000-0000-0000-0000-000000000000' AND u <= 'a0000000-0000-0000-0000-000000000000';
+-- @id own-uuid-004
+SELECT id, u FROM ex.t_str WHERE u > 'ffffff00-0000-0000-0000-000000000000' ORDER BY u DESC, id LIMIT 20;
+
+-- width_bucket (double precision of an integer; integral bounds; count 1..2^20): histograms over the tables
+-- @id own-wb-001
+SELECT width_bucket(customer_id, 0, 10001, 20) AS b, count(*), sum(customer_id) FROM public.orders GROUP BY 1 ORDER BY 1;
+-- @id own-wb-002
+SELECT width_bucket(i, -1000, 1000, 7) AS b, count(*), sum(id) FROM ex.t_num GROUP BY 1 ORDER BY 1 NULLS LAST;
+-- @id own-wb-003
+SELECT width_bucket(qty, 100, 0, 5) AS b, count(*) FROM ex.orders GROUP BY 1 ORDER BY 1 NULLS LAST;
+-- @id own-wb-004
+SELECT id, width_bucket(i, 0, 1, 1), width_bucket(i, 2147483647, -2147483647, 1048576) FROM ex.t_num WHERE id <= 20 ORDER BY id;
+
+-- must stay on the heap: a numeric operand, a bigint operand, a float operand
+-- @id own-heap-wb-001
+SELECT width_bucket(amount, 0, 1000, 10), count(*) FROM public.orders GROUP BY 1 ORDER BY 1;
+-- @id own-heap-wb-002
+SELECT width_bucket(bi, 0, 1000, 10), count(*) FROM ex.t_num GROUP BY 1 ORDER BY 1;
+-- @id own-heap-wb-003
+SELECT width_bucket(d, 0, 1000, 10), count(*) FROM ex.t_num GROUP BY 1 ORDER BY 1;
+-- @id own-heap-dist-001
+SELECT count(DISTINCT iv) FROM ex.t_time;
+-- @id own-heap-dist-002
+SELECT count(DISTINCT ip) FROM ex.t_str;
+
+-- @id own-251
+SELECT sum(amount*2) FROM public.orders;
+-- @id own-252
+SELECT sum(1 - amount) FROM public.orders;
+-- @id own-253
+SELECT sum(amount + 1) FROM public.orders;
+-- @id own-254
+SELECT sum(amount - 1.5) FROM public.orders;
+-- @id own-255
+SELECT sum(amount * amount) FROM public.orders;
+-- @id own-256
+SELECT sum(amount * (1 - 0.05)) FROM public.orders;
+-- @id own-257
+SELECT sum(amount * customer_id) FROM public.orders;
+-- @id own-258
+SELECT sum(customer_id * amount) FROM public.orders;
+-- @id own-259
+SELECT sum(amount * 1000000000000.00) FROM public.orders;
+-- @id own-260
+SELECT sum(amount * (1 + 0.5) * (1 - 0.25)) FROM public.orders;
+-- @id own-261
+SELECT max(amount * 2), min(1 - amount) FROM public.orders;
+-- @id own-262
+SELECT id, amount * 2, 1 - amount FROM public.orders WHERE id <= 5 ORDER BY id;
+-- @id own-263
+SELECT id, amount * amount FROM public.orders WHERE id <= 5 ORDER BY id;
+-- @id own-264
+SELECT count(*) FROM public.orders WHERE amount * 2 > 100;
+-- @id own-265
+SELECT count(*) FROM public.orders WHERE 1 - amount < 0;
+-- @id own-266
+SELECT status, sum(amount * (1 + 0.1)) FROM public.orders GROUP BY status ORDER BY 1;
+-- @id own-267
+SELECT sum(amount * (2 - amount)) FROM public.orders;
+-- @id own-268
+SELECT sum(amount + customer_id) FROM public.orders;
+-- @id own-269
+SELECT sum(amount * 2) + 1 FROM public.orders;
+-- @id own-270
+SELECT sum(2 * amount) FROM public.orders;
+-- @id own-271
+SELECT sum(amount * 10000000000) FROM public.orders;
+-- @id own-272
+SELECT sum(amount * 9999999999999999) FROM public.orders;
+-- @id own-273
+SELECT sum(amount * 2.00000000000000000000) FROM public.orders;
+-- @id own-274
+SELECT sum(amount * 0) FROM public.orders;
+-- @id own-275
+SELECT sum(amount * -1) FROM public.orders;
+-- @id own-276
+SELECT sum(-amount) FROM public.orders;
+-- @id own-277
+SELECT sum(amount / 2) FROM public.orders;
+-- @id own-278
+SELECT sum(amount * 2)::float8 FROM public.orders;
+-- @id own-279
+SELECT sum(amount * 1.5) FROM public.orders WHERE amount > 500;
+-- @id own-280
+SELECT id, n * 2, n + 1, n - 1, 1 - n, 2 * n FROM t_num WHERE id < 60 ORDER BY id;
+-- @id own-281
+SELECT id, n * n, n * n0, n0 * 2 FROM t_num WHERE id < 60 ORDER BY id;
+-- @id own-282
+SELECT sum(n * (1 - 0.05)), sum(n + n0), sum(1 - n) FROM t_num;
+-- @id own-283
+SELECT count(*) FROM t_num WHERE n * 2 > 10 AND 1 - n < 0;
+-- @id own-284
+SELECT sum(n * i), sum(n * bi) FROM t_num;
+-- @id own-285
+SELECT id, n * 1000000000000.00, n * 9999999999999999 FROM t_num WHERE id < 40 ORDER BY id;

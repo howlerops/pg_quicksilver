@@ -1,0 +1,98 @@
+{
+ "refs": {
+  "UTC": {
+   "rows": 25,
+   "md5": "a21493bcedf6d56010cbe65502f0d43b"
+  }
+ },
+ "results": {
+  "D1_join_companion|t=4|tz=UTC": {
+   "min": 370.9009399999559,
+   "median": 388.502803999927,
+   "raw": [
+    388.502803999927,
+    412.88946200029386,
+    387.06171800004086,
+    395.2374119999149,
+    370.9009399999559,
+    376.0920099998657,
+    393.17611900014526
+   ],
+   "sql": "SELECT date_trunc('month', o.created_at) m, sum(o.amount), count(*) FROM lake.public.orders o JOIN lake.public.customers c ON c.__qs_d_id = o.__qs_d_customer_id GROUP BY 1",
+   "tz": "UTC",
+   "threads": 4,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "D2_join_C1_15min|t=4|tz=UTC": {
+   "min": 104.71110999969824,
+   "median": 109.59820900006889,
+   "raw": [
+    120.38530500012712,
+    109.59820900006889,
+    116.35939600000711,
+    108.75946400028624,
+    110.02304000021468,
+    104.71110999969824,
+    109.25558100007038
+   ],
+   "sql": "SELECT CAST(date_trunc('month', make_timestamptz(q * 900000000)) AS TIMESTAMP) m, sum(s), sum(n) FROM (SELECT epoch_us(o.created_at) // 900000000 AS q, sum(o.amount) s, count(*) n FROM lake.public.orders o JOIN lake.public.customers c ON c.__qs_d_id = o.__qs_d_customer_id GROUP BY 1) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 4,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "D1_join_companion|t=1|tz=UTC": {
+   "min": 1311.4212000000407,
+   "median": 1391.110160000153,
+   "raw": [
+    1391.110160000153,
+    1398.912565000046,
+    1439.7654990002593,
+    1488.7139550000938,
+    1311.4212000000407,
+    1366.7393229998197,
+    1329.4623349997892
+   ],
+   "sql": "SELECT date_trunc('month', o.created_at) m, sum(o.amount), count(*) FROM lake.public.orders o JOIN lake.public.customers c ON c.__qs_d_id = o.__qs_d_customer_id GROUP BY 1",
+   "tz": "UTC",
+   "threads": 1,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "D2_join_C1_15min|t=1|tz=UTC": {
+   "min": 306.62543700009337,
+   "median": 310.9903050003595,
+   "raw": [
+    309.1248780001479,
+    306.62543700009337,
+    314.3973400001414,
+    353.00144500024544,
+    314.0895419996923,
+    310.9903050003595,
+    307.5710379998782
+   ],
+   "sql": "SELECT CAST(date_trunc('month', make_timestamptz(q * 900000000)) AS TIMESTAMP) m, sum(s), sum(n) FROM (SELECT epoch_us(o.created_at) // 900000000 AS q, sum(o.amount) s, count(*) n FROM lake.public.orders o JOIN lake.public.customers c ON c.__qs_d_id = o.__qs_d_customer_id GROUP BY 1) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 1,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  }
+ }
+}
