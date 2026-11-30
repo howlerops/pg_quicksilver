@@ -738,7 +738,7 @@ the end of [Wired to the sidecar](#wired-to-the-sidecar).)
 
 (Items 4 and 5 are superseded: see [What an image needs, now](#what-an-image-needs-now).)
 
-1. `pg_quicksilver.so`, `pg_quicksilver.control`, `pg_quicksilver--0.1.sql`
+1. `pg_quicksilver.so`, `pg_quicksilver.control`, `pg_quicksilver--0.2.sql`, `pg_quicksilver--0.1--0.2.sql`
    (`make install`; PGXS, `postgresql-server-dev-17`; no other dependency).
 2. `shared_preload_libraries = 'pg_duckdb,pg_quicksilver'`, in that order.
 3. `CREATE EXTENSION pg_quicksilver` in each database, on the primary.
@@ -1638,7 +1638,7 @@ The same load also replaced the registry by `MemoryContextReset` of its own cont
 
 The lifetime rule now in force:
 
-1. A load builds the registry in a new memory context and retires the old one. A retired context is deleted only when no hook or SQL-callable function of the extension is on the stack (`qs_in_ext`, counted on every entry and decremented on every exit, error exits included), no load runs and no decision is in progress (`qs_busy`). The sweep runs at the start of a top-level planning and at the end of a transaction.
+1. A load builds the registry in a new memory context and retires the old one. A retired context is deleted only when no planner call is on the stack (`qs_pinned`, counted in `qs_planner`), no load runs and no decision is in progress (`qs_busy`). The sweep runs at the start of every planning and at the end of a transaction. (It used to wait until no hook of the extension was on the stack, `qs_in_ext`; a `DO` block or a looping function never got there, and kept one context per registry change. Their statements are separate planner calls, so the next one frees them.)
 2. A load is not re-entered (`qs_loading`). Planning passes through while it runs, as if the extension were not installed; a read of the registry raises an ERROR.
 3. Nothing that outlives a statement points into a registry context: the last-decision record holds a fixed buffer and top-context strings, plans carry OIDs and copied strings, and executor state looks a mirror up again by OID, answering from the heap if it is gone.
 4. A decision takes the registry digest before anything that can process invalidations, and makes its decision again only if what it depends on moved (see "The registry digest" below). A decision is made at most `QS_DECIDE_ATTEMPTS` (4) times.
@@ -1933,7 +1933,7 @@ What follows is what changed. Each rule has a regression test that fails without
 | `width_bucket` | DuckDB has none. The router rewrites the call to PostgreSQL's arithmetic (option `bucket`), only for an integer operand, integral constant bounds below 2^31 and a constant count up to 2^20, where every intermediate is an exact integer below 2^53. | `widthbucket` |
 | numeric `+ - *` with an integer operand | The integer reaches the engine as `DECIMAL(p,0)`, so the result has PostgreSQL's scale. Before, `n * 2` was refused outside a comparison. | `numeric` |
 | wide numeric products | Operands whose product can exceed 18 digits are cast to `DECIMAL(38,s)`. DuckDB raises `Out of Range Error` on decimal overflow and never wraps (checked for sum, add, multiply and the 128-bit path), and that error is answered from the heap. So such arithmetic is routed only where the error is certain before the statement's first row; in a streaming position it is refused ("numeric arithmetic in a streaming position"). | `numeric` |
-| constant time expressions | A date, timestamp or timestamptz expression over constants is evaluated by PostgreSQL (`evaluate_expr`) and replaced by a constant before the walk: `now() - interval '90 days'`, `CURRENT_DATE`, `date '1998-12-01' - interval '90 days'`. Stable functions fold only from a fixed list. A plan that folded a stable value records the TimeZone and the transaction; `qs_begin_scan` runs it on the mirror only if both still match, otherwise the heap answers ("a time value folded at plan time was made in another transaction or time zone"). | `timefold` |
+| constant time expressions | A date, timestamp or timestamptz expression over constants is evaluated by PostgreSQL (`evaluate_expr`) and replaced by a constant before the walk: `now() - interval '90 days'`, `CURRENT_DATE`, `date '1998-12-01' - interval '90 days'`. Stable functions fold only from a fixed list. A plan that folded a stable value records the TimeZone and the transaction; Since 2026-11-30 a stable value is a parameter of the mirror statement, evaluated at the start of each execution (see [Defects closed](#defects-closed-2026-11-30)); only a NULL or infinite fold stays a constant, and a plan holding one runs on the mirror only in the transaction and TimeZone it was folded in ("a time value folded at plan time was made in another transaction or time zone"). | `timefold` |
 | `date` compared with or cast to `timestamptz` | Allowlist kind `timezone_date`, option `zonecast`: 367 of 499 zones, those where PostgreSQL and DuckDB agree on every day from 1850-01-01 to 2200-12-31 (`validate/tz_date.py`, `validate/results/tz_date.tsv`). The zone is checked again at execution. Nothing is proven outside that range. | `timefold` |
 | all of the above together | Under UTC and America/New_York. | `combined` |
 
@@ -1997,11 +1997,9 @@ transactions a second): refused 51, then 0; `lag_seconds` at most 40.9 s, then 0
 
 What remains: a mirror can read a few kilobytes behind for a fraction of a second after
 WAL that the walsender has not decoded yet (`validate/real/idle_wal.py`: 0.1 to 0.3 s),
-so strict routing on an idle cluster still flips for some statements from run to run. And
-a statement waiting with `quicksilver.freshness_wait` for a sidecar that is just starting
-is not routed: the sidecar blanks its reports to 0/0 at start and the wait loop treats 0/0
-as nobody-will-report. `validate/real/freshness.py` fails that one check, before and after
-this change. It is open.
+so strict routing on an idle cluster still flips for some statements from run to run. A
+statement waiting with `quicksilver.freshness_wait` for a sidecar that is just starting
+was not routed either; see [Starting](#starting) below.
 
 ### Lag and readiness
 
@@ -2041,12 +2039,146 @@ shortens it.
 - Division, `avg`, `extract`, `CASE`/`COALESCE` merging numeric scales.
 - Arithmetic on date and timestamp columns; `date - date`.
 - Trimming a statement with an explicit `JOIN`.
-- The `freshness_wait` start window above.
-- `qs_retire_sweep` frees retired registry generations only when nothing of the extension
-  is on the stack, which a `DO` block never reaches: the `errors` test's 1,100-table loop
-  holds about 4 GB in one backend.
-- Boolean primary keys (single-column: the stream sends `t`/`f`, the snapshot prints
-  `true`/`false`; read from the code, not tested). `ALTER TABLE` changing a primary key.
+- (Closed since: the `freshness_wait` start window, the registry generations a `DO` block
+  kept, boolean primary keys and `ALTER TABLE` of a primary key. See
+  [Defects closed](#defects-closed-2026-11-30).)
 - None of this was timed at 10M rows, and the CRM load test was not repeated on the
   merged build at the time of writing.
+
+## Defects closed (2026-11-30)
+
+Known defects left by the section above, each settled by a test that fails without the
+change.
+
+### Starting
+
+The sidecar blanks its reports to 0/0 when it starts, and the wait loop never waits on
+0/0 ("nobody is going to report"), so a statement with `quicksilver.freshness_wait` issued
+in that window was answered by the heap at once. The sidecar now marks each table it is
+going to serve as *starting* (`quicksilver.report_starting`). A mark has no LSN. A
+statement is never routed on it; it may wait for it, within its own budget, while the mark
+is no older than 30 s (`QS_STARTING_WINDOW_MS`) since its last renewal. After that it reads
+as 0/0. The role-and-timeline check comes first, so a promoted node does not wait on a
+mark from before its promotion; a halted table and a table with no sidecar are answered
+from the heap at once, as before. The blanking is one statement for all tables: two left a
+0/0 window that ended a waiting statement.
+
+This is not complete. `validate/real/freshness.py`'s start check passed in 4 of 6 runs.
+In the others the statement did wait, and then the mirror reported a position a few
+kilobytes *past* the one the statement needed, because WAL was written after the
+statement was planned (some of it by the sidecar's own start), and the heap answered:
+"past what this node has replayed". A waiting statement is routable only if the mirror
+stops exactly at its position. Removing that needs the sidecar to report, per table, the
+position of that table's last applied change, so that a report past R is still exact when
+none of the table's changes lies after R. That is a change to the report, and it is not
+made.
+
+A restart also no longer writes to the primary when it has nothing to say: the DDL
+capture function is rewritten only if it differs, and a claim younger than two heartbeats
+is left alone.
+
+### A reused plan that filters on the clock
+
+A statement with no parameters always gets a cached plan (PostgreSQL makes a custom plan
+only when there are bound parameters), and a plan that had folded `now()` was valid only
+in the transaction that planned it. So `PREPARE`d dashboards, and drivers that prepare
+after a few executions, were answered by the heap from the first reuse. A statement with
+at least one parameter was never affected: its generic plan is priced out and it is
+planned again each time.
+
+A stable time value is now a parameter of the mirror statement. The walk still sees the
+folded constant, so every check is made on the value's type as before; none of the
+value-dependent checks (trailing blanks of `char`, numeric digits, `substring` positions,
+`width_bucket` bounds, the `date_trunc` unit) looks at a date or timestamp. The constant is
+then replaced by a parameter of the same type, and at the start of each execution the
+original expression is evaluated in that transaction and TimeZone, after the zone proofs
+(`qs_zone_check`), and bound for the mirror plan only: the heap child keeps the caller's
+parameters. A NULL or infinite value stays a constant under the old guard.
+
+`timereuse` executes such a statement in later transactions under `plan_cache_mode` auto
+and `force_generic_plan`, across a TimeZone change, in a transaction block and through a
+cursor: each is answered by the mirror and equals the heap in the same transaction.
+`validate/real/prepared_now.py` runs a dashboard statement twenty times with a driver's
+default auto-prepare: 14 of 20 answered by the mirror before, 20 of 20 after.
+
+Not shown: that DuckDB prunes files as well with a parameter as with a constant (the
+timings on 1M rows could not tell), and `CURRENT_DATE` across a real midnight.
+`CURRENT_DATE - interval` compared with a `timestamptz` column is still not routed; the
+form with an explicit cast is.
+
+### Registry generations in a `DO` block
+
+Lifetime rule 1 under [A crash in the registry load](#a-crash-in-the-registry-load) was
+stricter than it needed to be, and a loop paid for it: 1,000 registry changes inside one
+`DO` block or one function call held 4,010 cache contexts and 320 MB; the `errors` test's
+1,100-table loop held 2.4 GB. With the sweep held back only by a planner call on the
+stack, both hold 6 contexts and under 1 MB. The rule rests on an audit that nothing
+outside a planner call, a load or a decision keeps a pointer into a generation; the
+suites and fuzzers were run with the AddressSanitizer runtime preloaded, which reports a
+read of a freed generation, and reported none. `retire` asserts the bound.
+
+### Versions and upgrade
+
+The extension is 0.2. Three different scripts had shipped as 0.1, so the upgrade script
+(`pg_quicksilver--0.1--0.2.sql`) is written to be idempotent over all three; docs/16,
+"Upgrading the extension", has the procedure and the rule for an operator's own rows. The
+library and the sidecar say when the SQL is older than they expect
+(`quicksilver.allowlist_problems()`, one WARNING per backend, one sidecar log line), and
+refuse nothing for it. A row that `widen.py` or the time-zone tools add to the install
+script must also go into the next release's upgrade script.
+
+An allowlist row carrying an option the library does not know is not loaded, and is
+reported. Before, an unknown option was ignored: a library older than the rows it read
+would have admitted the construct without that option's check. Libraries before this one
+still do, which is why the upgrade is run only after every node has the new library.
+
+### Keys
+
+A boolean primary key was spelled `true`/`false` on one path and `t`/`f` on another, so an
+UPDATE or DELETE from the stream did not find its row and the mirror kept both. Reproduced
+live (`validate/real/boolkey.py`): after an update flipped the key the mirror held
+duplicates and routed answers differed from the heap. It has one spelling now; an index
+written with the old one is rebuilt.
+
+`ALTER TABLE` changing a primary key or a replica identity changes no column, and the
+sidecar compared only columns: it kept the old key and the mirror diverged (four of six
+cases in `validate/real/alterkey.py`). The table is now halted; docs/16 has the causes and
+the recovery. A routed read of such a table goes to the heap, with the reason "mirror is
+not fresh enough", not the halt's own reason, which is in `/readyz`, `/metrics` and the log.
+
+A join domain on a table with a composite key was tested under churn and a `kill -9`
+(`validate/real/cpdomain.py`) and found correct.
+
+### Slow ticks: explained, not fixed
+
+The slow-tick line now says where the time went. Under 2,000 transactions a second the
+tick is waiting on `fsync`, not computing: a median of 75 per slow tick, most of them from
+writing one whole deletion-vector generation per touched data file. The stalls of 9 to
+22 s are `MergeDeltas`, which runs on the tick's own goroutine. On the test machine the
+primary, the standby and the sidecar share one disk, which was busy 356 s of 360.
+
+Two fixes were tried and neither is in the tree. Applying tables concurrently halved
+apply and lengthened the merges by as much. Merging in the background (the mechanism the
+base rewrite uses) removed the stalls and made the rest of the tick heavier: twice the
+sidecar's memory, three times the `fsync` time, and the primary's own latency rose,
+because the merges then competed with it for that one disk; two pairs of runs disagreed
+about the lag. Whether it helps where the sidecar has a disk of its own is not known.
+
+### Idle WAL
+
+A running sidecar refreshed its claim every 30 s, about 85% of the WAL an idle mirrored
+primary wrote. It does so every `QS_CLAIM_GRACE`/12 now (5 minutes at the default), which
+leaves the janitor eleven missed refreshes of margin: about 78 KB an hour became about
+8 KB (one sample each).
+
+### Still open
+
+- The exact-position rule for a waiting statement, above.
+- Slow ticks under sustained writes.
+- `synchronized_standby_slots` is listed as required in docs/15, is not checked by the
+  plugin and is missing from docs/16's settings table; without it the sidecar can run
+  ahead of the standby. Whether a synced slot survives a promotion was not tested.
+- A mixed-version rollout, a downgrade, and dump and restore of an upgraded database.
+- The plugin cannot report the SQL version: it never connects to PostgreSQL.
+- Everything under "Not done" in the section above that is not listed here as closed.
 
