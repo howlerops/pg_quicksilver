@@ -515,6 +515,7 @@ static MemoryContext qs_cache_cxt = NULL;
 static bool qs_cache_valid = false;
 static bool qs_loading = false;		/* qs_load_registry runs: nothing may use the registry */
 static int	qs_in_ext = 0;			/* hooks and SQL functions of this extension on the stack */
+static int	qs_pinned = 0;			/* planner calls on the stack: each may hold registry pointers (qs_retire_sweep) */
 static List *qs_retired = NIL;		/* earlier generations of qs_cache_cxt: deleted by qs_retire_sweep */
 static bool qs_installed = false;	/* the extension exists in this database */
 static bool qs_version_warned = false;	/* this backend has said that the extension SQL is not QS_SQL_VERSION */
@@ -2940,16 +2941,24 @@ qs_registry_lockable(void)
 }
 
 /*
- * Deletes the retired generations of the registry when nothing of this extension is on the
- * stack: no hook or SQL function (qs_in_ext), no load, no decision (qs_busy). Called at the entry
- * of a top-level planning and at the end of a transaction.
+ * Deletes the retired generations of the registry when no caller can hold a pointer into one: no
+ * planner call is on the stack (qs_pinned), no load, no decision (qs_busy). Called at the entry of
+ * every planning, and at the end of a transaction.
+ *
+ * Why this is enough, and why qs_in_ext is not the test: a pointer into a generation is only ever
+ * held by the planner (qs_planner_impl, the decision and the heap planning it calls), by a load, or
+ * by a decision; the executor, the utility and SQL-callable hooks look registry state up again by
+ * OID and copy what they keep (docs/40, "A crash in the registry load"). A DO block or a function
+ * that loops runs its statements one after another, so the planner is not on the stack between
+ * them, and the generations each change retires are freed by the next statement instead of by the
+ * end of the block.
  */
 static void
 qs_retire_sweep(void)
 {
 	ListCell   *lc;
 
-	if (qs_retired == NIL || qs_in_ext > 0 || qs_busy || qs_loading)
+	if (qs_retired == NIL || qs_pinned > 0 || qs_busy || qs_loading)
 		return;
 	foreach(lc, qs_retired)
 		MemoryContextDelete((MemoryContext) lfirst(lc));
@@ -8213,7 +8222,7 @@ qs_planner_impl(Query *parse, const char *query_string, int cursorOptions, Param
  * The planner hook. While the registry is being loaded nothing of this extension runs (a nested
  * load would reset what the outer one builds): the statement is planned as if the extension were
  * not installed. Otherwise the planning is "in" the extension, and retired registries are deleted
- * first if nothing else of it is on the stack.
+ * first if no planner call is on the stack (qs_retire_sweep).
  */
 static PlannedStmt *
 qs_planner(Query *parse, const char *query_string, int cursorOptions, ParamListInfo boundParams)
@@ -8229,12 +8238,14 @@ qs_planner(Query *parse, const char *query_string, int cursorOptions, ParamListI
 	qs_retire_sweep();
 	qs_recycle_point(parse->commandType);
 	qs_in_ext++;
+	qs_pinned++;
 	PG_TRY();
 	{
 		result = qs_planner_impl(parse, query_string, cursorOptions, boundParams);
 	}
 	PG_FINALLY();
 	{
+		qs_pinned--;
 		qs_in_ext--;
 	}
 	PG_END_TRY();
