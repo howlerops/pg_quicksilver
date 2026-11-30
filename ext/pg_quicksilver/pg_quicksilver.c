@@ -296,7 +296,24 @@ typedef struct QsLsnEntry
 	 */
 	bool		in_recovery;
 	TimeLineID	tli;
+	/*
+	 * The sidecar has started (or started an attempt) and will report for this
+	 * table, but has not yet: quicksilver.report_starting. Its LSN is invalid.
+	 * `at` is when the mark was set, and the mark is good only for
+	 * QS_STARTING_WINDOW_MS after that (qs_starting_now). The sidecar does not
+	 * renew a table it has not vouched for yet, so that window counts from the
+	 * start. It renews a table whose report is pending on replay, while it says so.
+	 */
+	bool		starting;
 } QsLsnEntry;
+
+/*
+ * How long after a sidecar's start a mark of "starting" is a promise that a report
+ * is coming (qs_applied_at). Past it the mark is a plain 0/0: a sidecar killed while it
+ * was starting must not make statements wait for it. The statement's own budget
+ * (quicksilver.freshness_wait and friends) still caps every wait.
+ */
+#define QS_STARTING_WINDOW_MS 30000
 
 /*
  * The timeline this node is on now: the replay timeline while it is a standby
@@ -679,7 +696,8 @@ typedef enum QsApplied
 	QS_APPLIED_NONE,			/* nothing reported for it on this node */
 	QS_APPLIED_BLOCKED,			/* reported 0/0: not to be read here */
 	QS_APPLIED_UNVOUCHED,		/* reported in another role or on another timeline */
-	QS_APPLIED_UNPINNED			/* registered after this transaction's snapshot was fixed */
+	QS_APPLIED_UNPINNED,		/* registered after this transaction's snapshot was fixed */
+	QS_APPLIED_STARTING			/* the sidecar is starting and will report: the only state a statement waits in */
 } QsApplied;
 
 /* the plan whose freshness was decided when it was made, in this transaction; used once */
@@ -716,6 +734,7 @@ void		_PG_init(void);
 
 PG_FUNCTION_INFO_V1(qs_changed);
 PG_FUNCTION_INFO_V1(qs_report_applied_lsn);
+PG_FUNCTION_INFO_V1(qs_report_starting);
 PG_FUNCTION_INFO_V1(qs_report_join_complete);
 PG_FUNCTION_INFO_V1(qs_mirror_status);
 PG_FUNCTION_INFO_V1(qs_check);
@@ -4984,8 +5003,21 @@ qs_join_recheck(List *seen, uint64 *seen_gen)
 
 /* ---------------------------------------------------------------- freshness */
 
+/*
+ * Whether a "starting" mark is still a promise that a report is coming: it was set
+ * less than QS_STARTING_WINDOW_MS ago on this server's clock. A clock that went back
+ * is not a promise either.
+ */
+static bool
+qs_starting_now(const QsLsnEntry *e)
+{
+	TimestampTz now = GetCurrentTimestamp();
+
+	return e->starting && now >= e->at && !TimestampDifferenceExceeds(e->at, now, QS_STARTING_WINDOW_MS);
+}
+
 static XLogRecPtr
-qs_reported_lsn(Oid relid, bool *blocked, bool *unvouched)
+qs_reported_lsn(Oid relid, bool *blocked, bool *unvouched, bool *starting)
 {
 	QsLsnKey	key;
 	QsLsnEntry *e;
@@ -4993,6 +5025,7 @@ qs_reported_lsn(Oid relid, bool *blocked, bool *unvouched)
 
 	*blocked = false;
 	*unvouched = false;
+	*starting = false;
 	if (!qs_shared)
 		return lsn;
 	memset(&key, 0, sizeof(key));
@@ -5003,8 +5036,13 @@ qs_reported_lsn(Oid relid, bool *blocked, bool *unvouched)
 	if (e)
 	{
 		lsn = e->lsn;
-		/* 0/0 was reported: whoever writes the mirror on this node says not to read it */
-		*blocked = (lsn == InvalidXLogRecPtr);
+		/*
+		 * 0/0 was reported: whoever writes the mirror on this node says not to read
+		 * it. A starting mark that has run out is the same thing: nothing has
+		 * reported for it in the window, so it is not waited for.
+		 */
+		*starting = qs_starting_now(e);
+		*blocked = (lsn == InvalidXLogRecPtr) && !*starting;
 		/* made in another role or on another timeline: it vouches for nothing here */
 		*unvouched = !qs_report_vouches(e);
 	}
@@ -5036,6 +5074,7 @@ qs_applied_at(QsMirror *m, QsApplied *st)
 {
 	bool		blocked;
 	bool		unvouched;
+	bool		starting;
 	XLogRecPtr	r;
 
 	if (qs_xact_pinned)
@@ -5057,7 +5096,7 @@ qs_applied_at(QsMirror *m, QsApplied *st)
 		*st = QS_APPLIED_UNPINNED;	/* registered after this transaction's snapshot was fixed */
 		return InvalidXLogRecPtr;
 	}
-	r = qs_reported_lsn(m->heap, &blocked, &unvouched);
+	r = qs_reported_lsn(m->heap, &blocked, &unvouched, &starting);
 
 	/*
 	 * A report made in another role or timeline is not this node's answer, and
@@ -5080,6 +5119,16 @@ qs_applied_at(QsMirror *m, QsApplied *st)
 	if (blocked)
 	{
 		*st = QS_APPLIED_BLOCKED;
+		return InvalidXLogRecPtr;
+	}
+	/*
+	 * A sidecar that has just started: no LSN yet, and one is coming. It is not a
+	 * reason to read anything (the registry's column does not overrule it either),
+	 * only to wait for the report (qs_gate).
+	 */
+	if (starting)
+	{
+		*st = QS_APPLIED_STARTING;
 		return InvalidXLogRecPtr;
 	}
 	if (!RecoveryInProgress())
@@ -5137,6 +5186,10 @@ qs_fresh_at(QsMirror *m, XLogRecPtr applied, QsApplied st, XLogRecPtr now, char 
 				break;
 			case QS_APPLIED_UNPINNED:
 				snprintf(why, whylen, "%s: nothing was reported for it when this transaction's lake snapshot was fixed",
+						 m->heapname);
+				break;
+			case QS_APPLIED_STARTING:
+				snprintf(why, whylen, "%s: its sidecar on this node is starting and has not reported yet",
 						 m->heapname);
 				break;
 			default:
@@ -5404,7 +5457,8 @@ qs_gate(List *heaps, XLogRecPtr now, bool reload, bool may_wait, double cost, ch
 					 * waiting cannot help (the heap answers). Nor does a node
 					 * that is not a standby catch up: nothing feeds it.
 					 */
-					if (applied == InvalidXLogRecPtr || applied > now || !RecoveryInProgress())
+					if ((applied == InvalidXLogRecPtr && st != QS_APPLIED_STARTING) ||
+						applied > now || !RecoveryInProgress())
 						can_wait = false;
 				}
 			}
@@ -8329,7 +8383,7 @@ qs_lsn_sweep_databases(void)
 	return any;
 }
 
-static Datum qs_report_applied_lsn_impl(PG_FUNCTION_ARGS);
+static Datum qs_report_impl(PG_FUNCTION_ARGS, bool starting);
 
 Datum
 qs_report_applied_lsn(PG_FUNCTION_ARGS)
@@ -8339,7 +8393,32 @@ qs_report_applied_lsn(PG_FUNCTION_ARGS)
 	qs_in_ext++;
 	PG_TRY();
 	{
-		result = qs_report_applied_lsn_impl(fcinfo);
+		result = qs_report_impl(fcinfo, false);
+	}
+	PG_FINALLY();
+	{
+		qs_in_ext--;
+	}
+	PG_END_TRY();
+	return result;
+}
+
+/*
+ * quicksilver.report_starting(heap): this node's sidecar has started and will report
+ * for the table, but has not yet (docs/40, "Starting"). The entry has no LSN, so nothing
+ * is read; a statement may wait for the report, for QS_STARTING_WINDOW_MS. Only the
+ * sidecar writes it, at its start and at the start of each attempt (go/cmd/qs-mirror,
+ * blank.go), and the reporter never refreshes it.
+ */
+Datum
+qs_report_starting(PG_FUNCTION_ARGS)
+{
+	Datum		result = (Datum) 0;
+
+	qs_in_ext++;
+	PG_TRY();
+	{
+		result = qs_report_impl(fcinfo, true);
 	}
 	PG_FINALLY();
 	{
@@ -8350,10 +8429,10 @@ qs_report_applied_lsn(PG_FUNCTION_ARGS)
 }
 
 static Datum
-qs_report_applied_lsn_impl(PG_FUNCTION_ARGS)
+qs_report_impl(PG_FUNCTION_ARGS, bool starting)
 {
 	Oid			relid = PG_GETARG_OID(0);
-	XLogRecPtr	lsn = PG_GETARG_LSN(1);
+	XLogRecPtr	lsn = starting ? InvalidXLogRecPtr : PG_GETARG_LSN(1);
 	QsLsnKey	key;
 	QsLsnEntry *e;
 	bool		found;
@@ -8389,6 +8468,7 @@ qs_report_applied_lsn_impl(PG_FUNCTION_ARGS)
 	if (e)
 	{
 		e->lsn = lsn;			/* the reporter knows; it may go backwards after a rebuild */
+		e->starting = starting;
 		e->at = GetCurrentTimestamp();
 		e->in_recovery = RecoveryInProgress();
 		e->tli = qs_node_tli();
@@ -8404,6 +8484,7 @@ qs_report_applied_lsn_impl(PG_FUNCTION_ARGS)
 		if (e)
 		{
 			e->lsn = lsn;
+			e->starting = starting;
 			e->at = GetCurrentTimestamp();
 			e->in_recovery = RecoveryInProgress();
 			e->tli = qs_node_tli();

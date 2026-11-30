@@ -114,6 +114,10 @@ type extLink struct {
 	// an earlier process, or an earlier attempt of this one, is not a statement
 	// about the mirror that is running now (blank.go).
 	vouched map[string]bool
+	// live is the tables whose last report this process sent was a real LSN. Such a
+	// table is cleared to 0/0 when it stops being vouched for, rather than left to the
+	// starting mark (lsns). Under e.mu.
+	live map[string]bool
 	// claim is this sidecar's claim on the registry (claims.go).
 	claim *claimer
 	// blankNeeded is set until the reporter has cleared, on this node, the
@@ -175,7 +179,7 @@ func newExtLink(log *slog.Logger, o options) *extLink {
 	e := &extLink{log: log, o: o, dirty: true,
 		schema:  env("QS_EXTENSION_SCHEMA", "quicksilver_mirror"),
 		blocked: map[string]bool{}, known: map[string]bool{}, reported: map[string]string{},
-		vouched: map[string]bool{}, blankNeeded: true,
+		vouched: map[string]bool{}, live: map[string]bool{}, blankNeeded: true,
 		claim: &claimer{log: log, node: o.slot, tables: o.tables},
 		jdCfg: map[string][]string{}, jdPub: map[string]map[string]bool{},
 		jdPend: map[string]map[string]bool{}, jdSent: map[joinKey]bool{},
@@ -548,8 +552,17 @@ func (e *extLink) lsns() map[string]string {
 	for q := range e.known {
 		if !e.vouched[q] {
 			// Not yet found healthy in this process: nothing is vouched for, and
-			// a report left by an earlier process or attempt must not stand.
-			out[q] = "0/0"
+			// a report left by an earlier process or attempt must not stand. What
+			// stands for a table is the mark blankOn wrote (starting, or 0/0), and
+			// the reporter leaves that alone (""), so that the window is not
+			// refreshed by every heartbeat. A real LSN this process sent before
+			// the attempt began is the one thing that must not stay: that is 0/0.
+			// A halted table is 0/0 whatever the mark (blocked, above).
+			if e.blocked[q] || e.live[q] {
+				out[q] = "0/0"
+			} else {
+				out[q] = ""
+			}
 			continue
 		}
 		st, ok := stats[q]
@@ -563,8 +576,20 @@ func (e *extLink) lsns() map[string]string {
 			// the publisher says what it has published.
 			continue
 		}
-		if e.blocked[q] || st.Refused != "" || st.PublishedLSN == "" {
+		if e.blocked[q] || st.Refused != "" {
 			out[q] = "0/0"
+			continue
+		}
+		if st.PublishedLSN == "" {
+			// Healthy in this process, and the lake has not published it yet: the
+			// first publication is what the starting mark waits for (a statement
+			// may wait for it, for the starting window). So the mark stands, as
+			// above, unless a real LSN of this attempt is standing.
+			if e.live[q] {
+				out[q] = "0/0"
+			} else {
+				out[q] = ""
+			}
 			continue
 		}
 		// Not the manifest sequence numbers: they count files, and a manifest
@@ -573,8 +598,11 @@ func (e *extLink) lsns() map[string]string {
 		lsn, ok := reportFor(parseLSNBytes(st.PublishedLSN), pos, replay, current)
 		if !ok {
 			// Published past what this node has replayed (a snapshot at a point
-			// the standby has not reached): not to be read here yet.
-			out[q] = "0/0"
+			// the standby has not reached): not to be read here yet, and not for
+			// long. It is pending: the report comes when replay reaches the
+			// snapshot, so a statement may wait for it (pendingReport). It is not
+			// 0/0, which says the table is halted or not published.
+			out[q] = pendingReport
 			continue
 		}
 		out[q] = fmt.Sprintf("%X/%X", uint32(lsn>>32), uint32(lsn))
@@ -583,6 +611,19 @@ func (e *extLink) lsns() map[string]string {
 }
 
 // ---- the local half: report_applied_lsn ---------------------------------------
+
+// pendingReport is what lsns says for a table that the lake published past what this
+// node has replayed: no LSN yet, and not 0/0 either, because the report comes when replay
+// reaches it. The reporter marks such a table "starting" (report_starting), which a
+// statement may wait for; 0/0 would say the table is halted or not published.
+const pendingReport = "pending"
+
+// extStartingSQL marks the tables named (s, t) as starting: a report is coming.
+const extStartingSQL = `
+SELECT quicksilver.report_starting(c.oid)
+  FROM unnest($1::text[], $2::text[]) AS v(s, t)
+  JOIN pg_catalog.pg_namespace n ON n.nspname = v.s
+  JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = v.t`
 
 const extReportSQL = `
 SELECT quicksilver.report_applied_lsn(c.oid, v.lsn)
@@ -669,7 +710,7 @@ func (e *extLink) run(ctx context.Context) {
 				// The registered tables' reports, from before this process (blank.go).
 				// Until this succeeds the reporter does not send, so a failure is
 				// retried on the next connection and nothing is reported in between.
-				err := blankOn(ctx, conn, e.o.tables)
+				err := blankOn(ctx, conn, e.o.mirrorPath, e.o.tables)
 				var pgErr *pgconn.PgError
 				switch {
 				case err == nil:
@@ -688,12 +729,28 @@ func (e *extLink) run(ctx context.Context) {
 			}
 		}
 		schemas, names, lsns := make([]string, 0, len(now)), make([]string, 0, len(now)), make([]string, 0, len(now))
+		var pSchemas, pNames []string
 		for q, lsn := range now {
 			s, n, _ := strings.Cut(q, ".")
+			switch lsn {
+			case "":
+				continue // starting: the mark blankOn wrote stands (lsns)
+			case pendingReport:
+				pSchemas, pNames = append(pSchemas, s), append(pNames, n)
+				continue
+			}
 			schemas, names, lsns = append(schemas, s), append(names, n), append(lsns, lsn)
 		}
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_, err := conn.Exec(rctx, extReportSQL, schemas, names, lsns)
+		var err error
+		if len(pSchemas) > 0 {
+			// Pending: a report is coming, so the mark is "starting" again (one call per
+			// table, so a table is never 0/0 on the way from its LSN to pending).
+			_, err = conn.Exec(rctx, extStartingSQL, pSchemas, pNames)
+		}
+		if err == nil {
+			_, err = conn.Exec(rctx, extReportSQL, schemas, names, lsns)
+		}
 		cancel()
 		if err != nil {
 			if msg := err.Error(); msg != lastErr {
@@ -709,8 +766,25 @@ func (e *extLink) run(ctx context.Context) {
 			lastErr = ""
 		}
 		last, sentAt = now, time.Now()
+		// What the metric shows: a starting or pending table is 0 (not readable yet), as it was.
+		shown := make(map[string]string, len(now))
+		for q, lsn := range now {
+			if lsn == "" || lsn == pendingReport {
+				lsn = "0/0"
+			}
+			shown[q] = lsn
+		}
 		e.mu.Lock()
-		e.reported = now
+		e.reported = shown
+		for q, lsn := range now {
+			switch lsn {
+			case "":
+			case pendingReport:
+				e.live[q] = false // the mark in the table is "starting" now, not an LSN
+			default:
+				e.live[q] = lsn != "0/0"
+			}
+		}
 		e.mu.Unlock()
 	}
 }

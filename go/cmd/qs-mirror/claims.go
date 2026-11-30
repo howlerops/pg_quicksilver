@@ -78,6 +78,19 @@ func writeClaim(ctx context.Context, conn *pgx.Conn, node string, tables []strin
 	}
 	sorted := append([]string(nil), tables...)
 	sort.Strings(sorted)
+	// A restart within two heartbeats of the last claim, for the same tables, writes nothing.
+	// Every write is WAL, and a statement waiting for this node's mirror (docs/40, "Starting")
+	// cannot be routed on a report that has to pass WAL written after the statement began.
+	// The skip costs at most two heartbeats (60 s) of the claim's age against the janitor's
+	// claimGrace (1 h), and the next heartbeat is still claimHeartbeat after this start.
+	var fresh bool
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(s.tables = $2::text[] AND s.seen > now() - make_interval(secs => $3), false)
+		FROM quicksilver.sidecar_claims s WHERE s.node = $1`, node, sorted, 2*claimHeartbeat.Seconds()).Scan(&fresh); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if fresh {
+		return nil // the deferred Rollback ends the transaction, which wrote nothing
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO quicksilver.sidecar_claims (node, tables, seen)
 		VALUES ($1, $2, now())
 		ON CONFLICT (node) DO UPDATE SET tables = EXCLUDED.tables, seen = EXCLUDED.seen`,

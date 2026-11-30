@@ -161,6 +161,12 @@ CREATE FUNCTION quicksilver.report_applied_lsn(heap regclass, lsn pg_lsn) RETURN
 CREATE FUNCTION quicksilver.report_join_complete(heap regclass, column_name name, complete boolean) RETURNS void
     AS 'MODULE_PATHNAME', 'qs_report_join_complete' LANGUAGE C STRICT;
 
+-- The sidecar has started, or started an attempt, and will report for this table
+-- (docs/40, "Starting"): a statement may wait for that report, for a short window, and
+-- is never routed on it. Same shared memory and privilege as report_applied_lsn.
+CREATE FUNCTION quicksilver.report_starting(heap regclass) RETURNS void
+    AS 'MODULE_PATHNAME', 'qs_report_starting' LANGUAGE C STRICT;
+
 -- Attaches the lakes in this session, for somebody who wants to read a mirror
 -- relation by name. A routed statement needs no such call. Returns how many
 -- are attached, -1 if one could not be (no catalog on this node, for one).
@@ -233,7 +239,7 @@ $$;
 GRANT USAGE ON SCHEMA quicksilver TO PUBLIC;
 REVOKE ALL ON FUNCTION quicksilver.prune() FROM PUBLIC;
 REVOKE ALL ON FUNCTION quicksilver.register_mirror(regclass, regclass, bigint),
-    quicksilver.report_applied_lsn(regclass, pg_lsn),
+    quicksilver.report_applied_lsn(regclass, pg_lsn), quicksilver.report_starting(regclass),
     quicksilver.report_join_complete(regclass, name, boolean), quicksilver.reset(),
     quicksilver.attach_lakes() FROM PUBLIC;
 

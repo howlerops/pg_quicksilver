@@ -23,6 +23,8 @@ package ddl
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -76,8 +78,28 @@ DROP EVENT TRIGGER IF EXISTS quicksilver_ddl;
 DROP SCHEMA IF EXISTS quicksilver CASCADE;
 `
 
+// setupSig identifies the capture setupSQL installs: the event trigger function carries
+// it as its comment. A sidecar that starts against a primary already carrying this capture
+// writes nothing to it. Every write is WAL, and a statement that waits for this mirror
+// (pg_quicksilver's freshness wait) cannot be routed on a report that has to pass WAL
+// written after the statement began (docs/40, "Starting").
+var setupSig = func() string {
+	sum := sha256.Sum256([]byte(setupSQL))
+	return hex.EncodeToString(sum[:])
+}()
+
+// Setup installs the DDL capture on the primary, unless the one installed is this one.
 func Setup(ctx context.Context, conn *pgx.Conn) error {
-	_, err := conn.Exec(ctx, setupSQL)
+	var installed bool
+	if err := conn.QueryRow(ctx, `
+		SELECT COALESCE(EXISTS (SELECT 1 FROM pg_event_trigger WHERE evtname = 'quicksilver_ddl' AND evtenabled <> 'D')
+		   AND obj_description(to_regprocedure('quicksilver.on_ddl()'), 'pg_proc') = $1, false)`, setupSig).Scan(&installed); err != nil {
+		return err
+	}
+	if installed {
+		return nil
+	}
+	_, err := conn.Exec(ctx, setupSQL+fmt.Sprintf("\nCOMMENT ON FUNCTION quicksilver.on_ddl() IS '%s';\n", setupSig))
 	return err
 }
 

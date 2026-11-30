@@ -62,14 +62,14 @@ func TestMirrorRelationNamesAreUniqueAndFit(t *testing.T) {
 	}
 }
 
-// Before this process has vouched for a table, its report is 0/0: a report left
-// by an earlier process or attempt is not an answer about this one (blank.go).
-// A halted table is 0/0 whatever else is true. (lake is nil here.)
-func TestUnvouchedTablesAreZeroAndHaltedOnesToo(t *testing.T) {
+// Before this process has vouched for a table, nothing it reports is an answer about
+// this one: the mark blankOn wrote (starting) stands, which is "" to the reporter. A
+// halted table is 0/0 whatever else is true. (lake is nil here.)
+func TestUnvouchedTablesKeepTheirMarkAndHaltedOnesAreZero(t *testing.T) {
 	e := newExtLink(slog.New(slog.NewTextHandler(os.Stderr, nil)), options{tables: []string{"public.a", "public.b"}})
 	got := e.lsns()
-	if len(got) != 2 || got["public.a"] != "0/0" || got["public.b"] != "0/0" {
-		t.Fatalf("unvouched tables must be reported 0/0; got %v", got)
+	if len(got) != 2 || got["public.a"] != "" || got["public.b"] != "" {
+		t.Fatalf("unvouched tables must keep their mark (\"\"); got %v", got)
 	}
 	e.mu.Lock()
 	e.blocked["public.b"] = true
@@ -80,13 +80,14 @@ func TestUnvouchedTablesAreZeroAndHaltedOnesToo(t *testing.T) {
 	}
 }
 
-// A table that was vouched for in an earlier attempt is 0/0 again the moment the
-// next attempt begins, with no lake state needed, so nothing of the old attempt
-// can be read in the window before the new one has looked at the table.
+// A table that was vouched for in an earlier attempt, and whose real LSN this process sent,
+// is 0/0 again the moment the next attempt begins, with no lake state needed, so nothing of
+// the old attempt can be read in the window before the new one has looked at the table.
 func TestAttemptStartForgetsVouching(t *testing.T) {
 	e := newExtLink(slog.New(slog.NewTextHandler(os.Stderr, nil)), options{tables: []string{"public.a"}})
 	e.mu.Lock()
 	e.vouched["public.a"] = true
+	e.live["public.a"] = true
 	e.mu.Unlock()
 	e.unvouch()
 	if got := e.lsns(); got["public.a"] != "0/0" {

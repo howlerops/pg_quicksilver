@@ -7,7 +7,7 @@
 -- did not change between the releases:
 --   A  the first release (commit cc6a744): 410 allowlist rows, no sidecar_claims table
 --   B  the second release (commit 1f20391): the same 410 rows, plus sidecar_claims,
---      quicksilver.duck_recycles() and quicksilver.decision_work()
+--      quicksilver.duck_recycles(), quicksilver.decision_work() and quicksilver.report_starting()
 --   C  the last release, and any database created from the current 0.1 script: B's
 --      objects, and 825 rows: the 410 of A and the 415 that 0.2 adds, whose kind list
 --      also admits 'timezone_date'
@@ -509,3 +509,15 @@ CREATE OR REPLACE FUNCTION quicksilver.duck_recycles() RETURNS bigint
 
 CREATE OR REPLACE FUNCTION quicksilver.decision_work() RETURNS jsonb
     AS 'MODULE_PATHNAME', 'qs_decision_work' LANGUAGE C;
+
+-- report_starting is new in 0.2. It is closed to PUBLIC like report_applied_lsn, and only when this
+-- script creates it: a later run leaves whatever an operator has granted since.
+DO $upgrade$
+BEGIN
+    IF to_regprocedure('quicksilver.report_starting(regclass)') IS NULL THEN
+        CREATE FUNCTION quicksilver.report_starting(heap regclass) RETURNS void
+            AS 'MODULE_PATHNAME', 'qs_report_starting' LANGUAGE C STRICT;
+        REVOKE ALL ON FUNCTION quicksilver.report_starting(regclass) FROM PUBLIC;
+    END IF;
+END
+$upgrade$;
