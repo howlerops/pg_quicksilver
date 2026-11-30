@@ -862,6 +862,13 @@ type ApplyStats struct {
 	Upserts    int
 	Deletes    int
 	AppliedLSN string
+	// Phases is where this Apply's wall time went, by phase: the staging of
+	// changes (stage), the elision, carry-forward and index work of each flush,
+	// the delta files written (write_files), the deletion vectors (markdead and
+	// index_dead), the manifest (save_state) and the files retired (discard).
+	// The sidecar sums it over the tables of a tick and logs it when the tick
+	// overruns (cmd/qs-mirror/tick.go).
+	Phases map[string]time.Duration
 }
 
 // ApplyChunkChanges is how many row-changes of a LARGE transaction Apply holds
@@ -922,6 +929,20 @@ type applyRun struct {
 	// doomed are files a TRUNCATE inside this batch orphaned. They are removed
 	// only after the manifest that no longer names them is durable.
 	doomed []string
+
+	// phases and mark time the Apply, one lap at a time (ApplyStats.Phases).
+	phases map[string]time.Duration
+	mark   time.Time
+}
+
+// lap charges the time since the previous lap to the named phase.
+func (a *applyRun) lap(name string) {
+	now := time.Now()
+	if a.phases == nil {
+		a.phases = map[string]time.Duration{}
+	}
+	a.phases[name] += now.Sub(a.mark)
+	a.mark = now
 }
 
 func (a *applyRun) reset() {
@@ -981,6 +1002,7 @@ func (t *Table) apply(txns []changestream.Transaction) (ApplyStats, error) {
 	// would retire, on the third chunk, the generation the manifest on disk
 	// still names — and a reader would find its vector gone mid-transaction.
 	t.deferDead = map[fileID]*deadSet{}
+	a.mark = time.Now()
 
 	// Per-table LSN floor. A transaction this table has already applied is
 	// skipped, and the reason is not idempotence — the mirror is upsert-by-key,
@@ -1024,6 +1046,7 @@ func (t *Table) apply(txns []changestream.Transaction) (ApplyStats, error) {
 	if err := a.flush(); err != nil {
 		return ApplyStats{}, err
 	}
+	a.lap("stage")
 
 	// Everything is written. Publish: one new generation per vector that
 	// changed, then the manifest that names them and the new delta files.
@@ -1042,6 +1065,7 @@ func (t *Table) apply(txns []changestream.Transaction) (ApplyStats, error) {
 		t.State.AppliedLSN = last
 		t.noteApplied(last)
 		a.stats.AppliedLSN = last
+		a.stats.Phases = a.phases
 		return a.stats, nil
 	}
 	if len(pending) > 0 {
@@ -1053,15 +1077,19 @@ func (t *Table) apply(txns []changestream.Transaction) (ApplyStats, error) {
 			return ApplyStats{}, err
 		}
 	}
+	a.lap("markdead")
 	t.State.AppliedLSN = last
 	if err := t.saveState(); err != nil {
 		return ApplyStats{}, err
 	}
+	a.lap("save_state")
 	t.noteApplied(last)
 	// Through the grace, not unlinked: the snapshot published a moment ago
 	// names these, and a reader that started on it is entitled to finish.
 	t.discard(a.doomed)
+	a.lap("discard")
 	a.stats.AppliedLSN = last
+	a.stats.Phases = a.phases
 	return a.stats, nil
 }
 
@@ -1168,6 +1196,7 @@ func (a *applyRun) truncate() {
 // the positions it supersedes collected. It publishes nothing.
 func (a *applyRun) flush() error {
 	t := a.t
+	a.lap("stage")
 	upserts, order, deletes, moved := a.upserts, a.order, a.deletes, a.moved
 	a.reset()
 	if len(upserts) == 0 && len(deletes) == 0 {
@@ -1183,6 +1212,7 @@ func (a *applyRun) flush() error {
 	if err != nil {
 		return err
 	}
+	a.lap("elide")
 
 	// Which of these changes can be stored as they arrived, as a patch on the
 	// row already in the base file, and which have to be expanded into whole
@@ -1201,9 +1231,11 @@ func (a *applyRun) flush() error {
 	// chunk of this transaction wrote, that is the earlier chunk's delta file:
 	// closed, on disk, and not yet in any manifest, which does not matter to a
 	// read by position.
+	a.lap("classify")
 	if err := t.carryForward(upserts, asPatch, moved); err != nil {
 		return err
 	}
+	a.lap("carry_forward")
 
 	// Tombstones, in two kinds. A whole-row write supersedes both the row the
 	// mirror holds and any patch standing on it. A PATCH supersedes only the
@@ -1262,6 +1294,7 @@ func (a *applyRun) flush() error {
 		if err := t.markDead(byFile); err != nil {
 			return err
 		}
+		a.lap("index_dead")
 		// A deleted key has no current location. Leaving it in the index would
 		// make a later re-insert of the same key tombstone the wrong row.
 		for k := range deletes {
@@ -1279,6 +1312,7 @@ func (a *applyRun) flush() error {
 		if err := t.writeUpserts(order, upserts, asPatch); err != nil {
 			return err
 		}
+		a.lap("write_files")
 		// After the writes, so the locations the hashes attach to are current.
 		t.noteHashes(upserts, asPatch, elided)
 	}

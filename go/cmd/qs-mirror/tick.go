@@ -118,6 +118,8 @@ func capBatch(txns []changestream.Transaction) []changestream.Transaction {
 type phase struct {
 	name string
 	dur  time.Duration
+	// n counts events inside the phase where that is what matters (fsyncs).
+	n int64
 }
 
 // tickTimer accumulates one tick's phases. It is not safe for concurrent use
@@ -127,11 +129,16 @@ type tickTimer struct {
 	start  time.Time
 	mark   time.Time
 	phases []phase
+	// fsync0 is mirror.FsyncTotals when the tick began; report charges the
+	// difference as the "fsync" phase.
+	fsync0Calls int64
+	fsync0Took  time.Duration
 }
 
 func newTickTimer() *tickTimer {
 	now := time.Now()
-	return &tickTimer{start: now, mark: now}
+	calls, took := mirror.FsyncTotals()
+	return &tickTimer{start: now, mark: now, fsync0Calls: calls, fsync0Took: took}
 }
 
 // done closes off a phase and starts the next. Phases with nothing in them are
@@ -141,8 +148,36 @@ func (t *tickTimer) done(name string) {
 	now := time.Now()
 	d := now.Sub(t.mark)
 	t.mark = now
-	if d >= time.Millisecond {
-		t.phases = append(t.phases, phase{name, d})
+	t.add(name, d, 0)
+}
+
+// add charges d to the named phase. A name already in the tick is summed, not
+// repeated: one Apply per table names the same phases, and the line says what
+// the tick spent on each kind of work, over every table. A phase under a
+// millisecond in total is dropped, as done drops it.
+func (t *tickTimer) add(name string, d time.Duration, n int64) {
+	for i := range t.phases {
+		if t.phases[i].name == name {
+			t.phases[i].dur += d
+			t.phases[i].n += n
+			return
+		}
+	}
+	if d >= time.Millisecond || n > 0 {
+		t.phases = append(t.phases, phase{name, d, n})
+	}
+}
+
+// applied charges one Apply's phases (mirror.ApplyStats.Phases) to the tick,
+// under "apply_" names, so the line says whether a slow tick was staging,
+// writing delta files, marking deletion vectors or saving the manifest.
+//
+// These are WORK, summed over the tables. The tables of a tick apply
+// concurrently (applypar.go), so their sum can exceed the "apply" phase, which
+// is the wall time of the whole apply.
+func (t *tickTimer) applied(phases map[string]time.Duration) {
+	for name, d := range phases {
+		t.add("apply_"+name, d, 0)
 	}
 }
 
@@ -150,17 +185,27 @@ func (t *tickTimer) total() time.Duration { return time.Since(t.start) }
 
 // report logs a tick that overran, worst phase first. Under the threshold it is
 // silent -- the common case is a tick that did nothing and must not produce a
-// line every 200 ms.
+// line every 200 ms. A phase that counted events logs them as <name>_n.
+//
+// The "fsync" phase is every fsync the process made during the tick, and it
+// OVERLAPS the phases that issued them (apply_write_files, apply_save_state...):
+// it is a cross-cut, not another slice of the total. Its count is process-wide,
+// so a compaction goroutine's syncs during the tick are in it too.
 func (t *tickTimer) report(log *slog.Logger) {
 	total := t.total()
 	if total < slowTick {
 		return
 	}
+	calls, took := mirror.FsyncTotals()
+	t.add("fsync", took-t.fsync0Took, calls-t.fsync0Calls)
 	sorted := append([]phase(nil), t.phases...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].dur > sorted[j].dur })
 	args := []any{"total_ms", total.Milliseconds()}
 	for _, p := range sorted {
 		args = append(args, p.name+"_ms", p.dur.Milliseconds())
+		if p.n > 0 {
+			args = append(args, p.name+"_n", p.n)
+		}
 	}
 	log.Warn("slow tick: the apply loop overran its interval, "+
 		"which is what a latency tail is made of", args...)

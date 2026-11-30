@@ -41,9 +41,24 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// heartbeatsPerGrace is how many claim refreshes fit in one grace period. A claim
+// is live while it was seen within the grace, so a refresh every grace/12 leaves
+// eleven missed heartbeats of margin before a live sidecar would lose its claim.
+const heartbeatsPerGrace = 12
+
+// heartbeatInterval is how often a running sidecar refreshes its claim for a
+// given grace. It was 30 s whatever the grace was: with the default one hour
+// that is 120 claim UPDATEs an hour from every sidecar, each one a committed
+// transaction on the primary, for a row whose only reader is the janitor, which
+// checks it against a grace of an hour. The floor keeps a very short grace (a test,
+// a drill) from heartbeating faster than the sidecar's own ticks need.
+func heartbeatInterval(grace time.Duration) time.Duration {
+	return max(grace/heartbeatsPerGrace, 5*time.Second)
+}
+
 var (
-	claimHeartbeat = 30 * time.Second
 	claimGrace     = envDuration("QS_CLAIM_GRACE", time.Hour)
+	claimHeartbeat = heartbeatInterval(claimGrace)
 	// claimKeep is how long a claim row is kept after its last heartbeat. It is
 	// only there for an operator reading the table: a claim past claimGrace has
 	// no effect either way.

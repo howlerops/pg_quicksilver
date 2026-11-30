@@ -23,7 +23,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -140,6 +142,16 @@ func main() {
 			log.Info("pprof listening", "addr", addr)
 			_ = http.ListenAndServe(addr, nil)
 		}()
+		// Blocking and mutex profiles cost something on every contended
+		// operation, so they are opt-in on top of the pprof endpoint:
+		// QS_PROFILE_BLOCK_NS=1000 records every block of a microsecond or
+		// more; QS_PROFILE_MUTEX=5 samples one contention in five.
+		if n, err := strconv.Atoi(os.Getenv("QS_PROFILE_BLOCK_NS")); err == nil && n > 0 {
+			runtime.SetBlockProfileRate(n)
+		}
+		if n, err := strconv.Atoi(os.Getenv("QS_PROFILE_MUTEX")); err == nil && n > 0 {
+			runtime.SetMutexProfileFraction(n)
+		}
 	}
 
 	h := health.New(o.freshnessSLO)
@@ -1138,9 +1150,11 @@ func pump(
 					if t.Halted() != "" {
 						continue
 					}
-					if _, err := t.Apply([]changestream.Transaction{marker}); err != nil {
+					stats, err := t.Apply([]changestream.Transaction{marker})
+					if err != nil {
 						return fmt.Errorf("idle advance: %w", err)
 					}
+					tt.applied(stats.Phases)
 				}
 				if err := st.Confirm(ctx, marker.NextLSN); err != nil {
 					return fmt.Errorf("idle confirm: %w", err)
@@ -1274,7 +1288,8 @@ func pump(
 			if t.Halted() != "" {
 				continue
 			}
-			if _, err := t.Apply(head); err != nil {
+			stats, err := t.Apply(head)
+			if err != nil {
 				// Either this table cannot continue — it is halted, durably,
 				// and the others apply this same batch — or the process cannot.
 				// classifyTableError (halt.go) is where that is decided.
@@ -1282,6 +1297,7 @@ func pump(
 					return fmt.Errorf("apply: %w", herr)
 				}
 			}
+			tt.applied(stats.Phases)
 		}
 		pacer.spend(time.Now())
 		ext.observe(tables) // a table that just halted is reported unreadable at once
@@ -1338,6 +1354,7 @@ func pump(
 			ext.pumpIdle(appliedThrough)
 			reportedEarly = true
 		}
+		tt.done("report_early")
 
 		var headLSN string
 		_ = conn.QueryRow(ctx, "SELECT pg_current_wal_lsn()::text").Scan(&headLSN)
