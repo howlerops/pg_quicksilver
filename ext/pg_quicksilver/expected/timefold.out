@@ -3,8 +3,9 @@
 -- An expression whose operands are constants is evaluated by PostgreSQL, and the mirror is given the
 -- value: now() - interval '1 month', timestamptz '...' - interval (a stable function of the session
 -- TimeZone), date - interval (a timestamp), (now() - interval)::date, CURRENT_DATE. A value that came
--- from the clock or from the TimeZone is kept with the plan, and a plan run in another transaction or
--- zone is answered by the heap, which computes its own. A date against a timestamp, or a timestamptz
+-- from the clock or from the TimeZone is a parameter of the mirror statement, evaluated when the plan
+-- starts, in that transaction and that zone (timereuse.sql): a plan run in another transaction or zone
+-- is routed with the values it has then. A date against a timestamp, or a timestamptz
 -- (at local midnight in the session zone, where "timezone_date" admits it), and a date under
 -- date_trunc, are routed. Column arithmetic on timestamptz, date - date, extract and clock_timestamp()
 -- stay on the heap, and say why. Each comparison runs routed and on the heap; the expected output
@@ -1374,8 +1375,8 @@ SELECT id FROM t_time WHERE d < tz AND id BETWEEN 9001 AND 9016 ORDER BY id;
 (11 rows)
 
 SET quicksilver.route = auto;
--- 6. a plan with a folded now(), kept by a prepared statement, run in the next transaction: the
---    heap answers, and says why (the plan's value was read in the transaction it was made in)
+-- 6. a plan with a folded now(), kept by a prepared statement, run in the next transaction: the mirror
+--    answers with the value of the transaction that runs it, and the heap's answer is the same
 SET TimeZone = 'UTC';
 SET plan_cache_mode = force_generic_plan;
 PREPARE tf_now AS SELECT count(*) FROM t_time WHERE tz < now() + interval '1000 years';
@@ -1398,9 +1399,9 @@ EXECUTE tf_now;
 (1 row)
 
 :last
- side |                                    reason                                     |                        detail                        
-------+-------------------------------------------------------------------------------+------------------------------------------------------
- heap | a time value folded at plan time was made in another transaction or time zone | folded in another transaction (now() was read there)
+  side  | reason |                 detail                 
+--------+--------+----------------------------------------
+ mirror | routed | 1815 rows from mirrored tables, over 0
 (1 row)
 
 SET quicksilver.route = heap;
@@ -1412,7 +1413,7 @@ EXECUTE tf_now;
 
 SET quicksilver.route = auto;
 DEALLOCATE tf_now;
--- 7. a plan folded in UTC, run in New York: the zone it was folded in is checked, and the heap answers
+-- 7. a plan folded in UTC, run in New York: the value is evaluated again in New York, and routed
 PREPARE tf_zone AS SELECT id FROM t_time
   WHERE tz >= timestamptz '2024-06-01 00:00:00+00' - interval '1 month' AND id BETWEEN 9001 AND 9016 ORDER BY id;
 SET TimeZone = 'UTC';
@@ -1444,9 +1445,9 @@ EXECUTE tf_zone;
 (5 rows)
 
 :last
- side |                                    reason                                     |                             detail                             
-------+-------------------------------------------------------------------------------+----------------------------------------------------------------
- heap | a time value folded at plan time was made in another transaction or time zone | folded in time zone "UTC", the session's is "America/New_York"
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 1 rows from mirrored tables, over 0
 (1 row)
 
 SET quicksilver.route = heap;

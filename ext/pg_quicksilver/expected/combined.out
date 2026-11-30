@@ -285,9 +285,9 @@ EXECUTE pc_utc;
 (1 row)
 
 :last
- side |                                    reason                                     |                        detail                        
-------+-------------------------------------------------------------------------------+------------------------------------------------------
- heap | a time value folded at plan time was made in another transaction or time zone | folded in another transaction (now() was read there)
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 1 rows from mirrored tables, over 0
 (1 row)
 
 SET quicksilver.route = heap;
@@ -532,9 +532,9 @@ EXECUTE pc_ny;
 (1 row)
 
 :last
- side |                                    reason                                     |                        detail                        
-------+-------------------------------------------------------------------------------+------------------------------------------------------
- heap | a time value folded at plan time was made in another transaction or time zone | folded in another transaction (now() was read there)
+  side  | reason |               detail                
+--------+--------+-------------------------------------
+ mirror | routed | 1 rows from mirrored tables, over 0
 (1 row)
 
 SET quicksilver.route = heap;

@@ -76,6 +76,7 @@
 #include "tcop/tcopprot.h"
 #include "tcop/utility.h"
 #include "utils/acl.h"
+#include "utils/date.h"
 #include "utils/array.h"
 #include "utils/backend_status.h"
 #include "utils/builtins.h"
@@ -540,6 +541,8 @@ static List *qs_join_used_now = NIL;	/* the join domain columns those rewrites c
 static int	qs_zone_flags_now = 0;	/* the decision being made: QS_ZONE_* of the time zone it depends on */
 static char *qs_fold_zone_now = NULL;	/* the TimeZone the decision folded in, if it folded a stable value (qs_fold_stamp) */
 static char *qs_fold_xact_now = NULL;	/* the transaction the decision folded in (start:lxid), if it read the clock */
+static List *qs_fold_list = NIL;	/* the stable folds of the decision being made (QS_FOLD_MARK) */
+static List *qs_fold_used_now = NIL;	/* the expressions the mirror's parameters come from, in $n order */
 
 /*
  * The one operator the rewrite compares companions with: =(bigint,bigint), and
@@ -6046,7 +6049,10 @@ typedef struct QsScanState
 	char	   *mirror_plan_text;
 	List	   *join_seen;		/* QsJoinSeen: the columns this scan compares, checked when it began */
 	uint64		join_gen;		/* qs_shared->join_gen when join_seen was last verified */
+	List	   *fold_params;	/* the unfolded expressions of the mirror's parameters (qs_fold_bind) */
+	ParamListInfo fold_pl;		/* their values, as this transaction sees them; NULL if there are none */
 } QsScanState;
+static bool qs_fold_bind(QsScanState *st, EState *estate, char *why, size_t whylen);
 
 static bool
 qs_is_duckdb_scan(Plan *plan)
@@ -6268,6 +6274,8 @@ qs_combine(PlannedStmt *heap, PlannedStmt *mirror, uint64 queryid, const char *r
 	/* ninth and tenth: the TimeZone and the transaction a folded time value was made in ("" if none; qs_fold_check) */
 	cs->custom_private = lappend(cs->custom_private, makeString(qs_fold_zone_now ? pstrdup(qs_fold_zone_now) : pstrdup("")));
 	cs->custom_private = lappend(cs->custom_private, makeString(qs_fold_xact_now ? pstrdup(qs_fold_xact_now) : pstrdup("")));
+	/* eleventh: the unfolded expressions the mirror's parameters are evaluated from (qs_fold_bind) */
+	cs->custom_private = lappend(cs->custom_private, copyObject(qs_fold_used_now));
 	cs->methods = &qs_scan_methods;
 
 	heap->planTree = (Plan *) cs;
@@ -6558,6 +6566,7 @@ qs_mirror_start(QsScanState *st, EState *estate)
 {
 	MemoryContext old = CurrentMemoryContext;
 	QsCall		call;
+	ParamListInfo saved_params;
 	instr_time	t0,
 				t1;
 
@@ -6566,6 +6575,14 @@ qs_mirror_start(QsScanState *st, EState *estate)
 	qs_duck_used = true;
 	qs_duck_explicit();
 	qs_call_begin(st, &call);
+	/*
+	 * pg_duckdb's scan takes its parameters from the list in force when it begins (its ExecInitNode):
+	 * the mirror's parameters, the folded times, are offered for that one node. The heap's node is
+	 * initialised before this, with the statement's own list, and is not touched.
+	 */
+	saved_params = estate->es_param_list_info;
+	if (st->fold_pl != NULL)
+		estate->es_param_list_info = st->fold_pl;
 	PG_TRY();
 	{
 		st->mirror_ps = ExecInitNode(st->mirror_plan, estate, st->eflags);
@@ -6575,6 +6592,7 @@ qs_mirror_start(QsScanState *st, EState *estate)
 	{
 		ErrorData  *ed;
 
+		estate->es_param_list_info = saved_params;
 		qs_call_end(&call);
 		MemoryContextSwitchTo(old);
 		ed = CopyErrorData();
@@ -6587,6 +6605,7 @@ qs_mirror_start(QsScanState *st, EState *estate)
 		return false;
 	}
 	PG_END_TRY();
+	estate->es_param_list_info = saved_params;
 	qs_call_end(&call);
 	qs_duck_count();
 	INSTR_TIME_SET_CURRENT(t1);
@@ -6721,6 +6740,8 @@ qs_begin_scan(CustomScanState *node, EState *estate, int eflags)
 	st->queryid = strtou64(strVal(lfourth(cs->custom_private)), NULL, 10);
 	st->fold_zone = list_length(cs->custom_private) > 8 ? strVal(list_nth(cs->custom_private, 8)) : "";
 	st->fold_xact = list_length(cs->custom_private) > 9 ? strVal(list_nth(cs->custom_private, 9)) : "";
+	st->fold_params = list_length(cs->custom_private) > 10 ? (List *) list_nth(cs->custom_private, 10) : NIL;
+	st->fold_pl = NULL;
 	st->side = 0;
 
 	/* the heap side is initialised first: it is the one that must always work */
@@ -6873,6 +6894,26 @@ qs_begin_scan(CustomScanState *node, EState *estate, int eflags)
 						 errmsg("a plan made with quicksilver.allow_unsafe cannot be answered from the heap"),
 						 errdetail("%s", zwhy)));
 			qs_to_heap(st, QR_TIMEZONE, zwhy);
+			return;
+		}
+	}
+	if (st->fold_params != NIL)
+	{
+		char		fwhy[QS_DETAIL_LEN];
+
+		/*
+		 * The values of the folded times, as this transaction and this TimeZone give them (the mirror's
+		 * parameters). The zone proofs above have been checked for the statement; the time values need
+		 * no proof of their own, since PostgreSQL computes them again.
+		 */
+		if (!qs_fold_bind(st, estate, fwhy, sizeof(fwhy)))
+		{
+			if (!st->can_fallback)
+				ereport(ERROR,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("a plan made with quicksilver.allow_unsafe cannot be answered from the heap"),
+						 errdetail("%s", fwhy)));
+			qs_to_heap(st, QR_FOLDED_TIME, fwhy);
 			return;
 		}
 	}
@@ -7424,6 +7465,75 @@ qs_fold_type_ok(Oid typid)
 	return typid == DATEOID || typid == TIMESTAMPOID || typid == TIMESTAMPTZOID;
 }
 
+/*
+ * A stable fold is marked by its constant's location (the parser never gives a location below -1):
+ * QS_FOLD_MARK(i) is the i-th entry of qs_fold_list, the unfolded expression it was made from.
+ */
+#define QS_FOLD_MARK(i)		(-1000 - (i))
+#define QS_FOLD_MARKED(c)	(((Const *) (c))->location <= -1000)
+#define QS_FOLD_INDEX(c)	(-1000 - ((Const *) (c))->location)
+
+
+/* a folded value that is a parameter: not NULL, and finite (DuckDB gets it as a value of its type) */
+static bool
+qs_fold_param_ok(Const *c)
+{
+	if (c == NULL || c->constisnull)
+		return false;
+	if (c->consttype == DATEOID)
+		return !DATE_NOT_FINITE(DatumGetDateADT(c->constvalue));
+	if (c->consttype == TIMESTAMPOID || c->consttype == TIMESTAMPTZOID)
+		return !TIMESTAMP_NOT_FINITE(DatumGetTimestamp(c->constvalue));
+	return false;
+}
+
+static bool
+qs_has_marked(List *args)
+{
+	ListCell   *lc;
+
+	foreach(lc, args)
+		if (IsA(lfirst(lc), Const) && QS_FOLD_MARKED(lfirst(lc)))
+			return true;
+	return false;
+}
+
+/*
+ * The walk has been made on the folded tree; the mirror statement is the same tree with each marked
+ * constant written as a parameter, numbered in the order it appears. Returns the copy; the unfolded
+ * expressions it needs are in qs_fold_used.
+ */
+typedef struct QsFoldParamCtx
+{
+	List	   *used;			/* the unfolded expressions, one per parameter */
+} QsFoldParamCtx;
+
+static Node *
+qs_fold_param_mutator(Node *node, void *context)
+{
+	QsFoldParamCtx *c = (QsFoldParamCtx *) context;
+
+	if (node == NULL)
+		return NULL;
+	if (IsA(node, Const) && QS_FOLD_MARKED(node))
+	{
+		Const	   *k = (Const *) node;
+		Param	   *p = makeNode(Param);
+
+		c->used = lappend(c->used, copyObject(list_nth(qs_fold_list, QS_FOLD_INDEX(node))));
+		p->paramkind = PARAM_EXTERN;
+		p->paramid = list_length(c->used);
+		p->paramtype = k->consttype;
+		p->paramtypmod = k->consttypmod;
+		p->paramcollid = k->constcollid;
+		p->location = -1;
+		return (Node *) p;
+	}
+	if (IsA(node, Query))
+		return (Node *) query_tree_mutator((Query *) node, qs_fold_param_mutator, context, 0);
+	return expression_tree_mutator(node, qs_fold_param_mutator, context);
+}
+
 static Node *
 qs_fold_mutator(Node *node, void *context)
 {
@@ -7489,6 +7599,11 @@ qs_fold_mutator(Node *node, void *context)
 	else if (!IsA(out, SQLValueFunction))
 		return out;
 
+	/* an immutable function over a stable value is as stable as its argument */
+	if (IsA(out, OpExpr) ? qs_has_marked(((OpExpr *) out)->args) : qs_has_marked(IsA(out, FuncExpr) ?
+																	   ((FuncExpr *) out)->args : NIL))
+		flags |= QS_FOLD_CLOCK | QS_FOLD_ZONE;
+
 	PG_TRY();
 	{
 		Expr	   *e = evaluate_expr((Expr *) out, exprType(out), exprTypmod(out), exprCollation(out));
@@ -7511,6 +7626,21 @@ qs_fold_mutator(Node *node, void *context)
 
 	if (failed || folded == NULL)
 		return out;
+	/*
+	 * A stable value (the clock, the TimeZone) is not written into the mirror
+	 * statement: the mirror gets a parameter, and its value is evaluated again
+	 * when the plan starts (qs_fold_bind), in the transaction that runs it. The
+	 * constant keeps a marker in its location (QS_FOLD_MARK) that
+	 * qs_fold_param_mutator finds. The walk sees the constant, as it always did.
+	 * A value that is NULL or not finite stays a constant, with the guard
+	 * (qs_fold_check).
+	 */
+	if ((flags & (QS_FOLD_CLOCK | QS_FOLD_ZONE)) && qs_fold_param_ok((Const *) folded))
+	{
+		qs_fold_list = lappend(qs_fold_list, copyObject(node));
+		((Const *) folded)->location = QS_FOLD_MARK(list_length(qs_fold_list) - 1);
+		return (Node *) folded;
+	}
 	qs_fold_seen |= flags;
 	return (Node *) folded;
 }
@@ -7523,7 +7653,62 @@ static Query *
 qs_fold_query(Query *q)
 {
 	qs_fold_seen = 0;
+	qs_fold_list = NIL;
 	return (Query *) qs_fold_mutator((Node *) q, NULL);
+}
+
+/*
+ * The values of the mirror's parameters, when the plan starts: each unfolded expression is evaluated
+ * again, in this transaction and in this session's TimeZone, as PostgreSQL would evaluate it (the
+ * plan was made from the same expression, so its types and constructs are the ones the walk proved).
+ * Built in the query's context; the mirror's pg_duckdb scan keeps the list until the query ends.
+ */
+static bool
+qs_fold_bind(QsScanState *st, EState *estate, char *why, size_t whylen)
+{
+	MemoryContext old = MemoryContextSwitchTo(estate->es_query_cxt);
+	ParamListInfo pl = makeParamList(list_length(st->fold_params));
+	ListCell   *lc;
+	int			i = 0;
+	volatile bool ok = true;
+
+	PG_TRY();
+	{
+		foreach(lc, st->fold_params)
+		{
+			Expr	   *orig = (Expr *) lfirst(lc);
+			Expr	   *e = evaluate_expr(orig, exprType((Node *) orig), exprTypmod((Node *) orig),
+										  exprCollation((Node *) orig));
+			Const	   *c;
+			ParamExternData *prm = &pl->params[i];
+
+			if (e == NULL || !IsA(e, Const))
+				ereport(ERROR, (errmsg("a time value could not be evaluated")));
+			c = (Const *) e;
+			prm->value = c->constvalue;
+			prm->isnull = c->constisnull;
+			prm->pflags = PARAM_FLAG_CONST;
+			prm->ptype = c->consttype;
+			i++;
+		}
+		MemoryContextSwitchTo(old);
+	}
+	PG_CATCH();
+	{
+		ErrorData  *ed;
+
+		MemoryContextSwitchTo(old);
+		ed = CopyErrorData();
+		if (qs_must_rethrow(ed->sqlerrcode))
+			qs_rethrow(ed);
+		FlushErrorState();
+		snprintf(why, whylen, "a time value folded at plan time could not be evaluated: %s", ed->message);
+		ok = false;
+	}
+	PG_END_TRY();
+	if (ok)
+		st->fold_pl = pl;
+	return ok;
 }
 
 /* what the decision folded, as the plan must be checked against it when it runs (qs_fold_check) */
@@ -7878,6 +8063,19 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 	}
 	/* the arithmetic the mirror computes exactly (qs_widen_mutator): the statement is routed as rewritten */
 	mq = (Query *) qs_widen_mutator((Node *) mq, NULL);
+	/*
+	 * The stable folds (the clock, the TimeZone) become parameters of the mirror statement, after the
+	 * walk and the rewrites above have seen them as constants (qs_fold_param_mutator).
+	 */
+	qs_fold_used_now = NIL;
+	if (qs_fold_list != NIL)
+	{
+		QsFoldParamCtx pctx;
+
+		pctx.used = NIL;
+		mq = (Query *) qs_fold_param_mutator((Node *) mq, &pctx);
+		qs_fold_used_now = pctx.used;
+	}
 	qs_relids_walker((Node *) mq, &mirror_relids);
 	/*
 	 * The views are dependencies of the plan too: the walk above does not see them any more

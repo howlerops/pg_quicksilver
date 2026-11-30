@@ -12,7 +12,7 @@ EXTENSION = pg_quicksilver
 DATA = pg_quicksilver--0.2.sql pg_quicksilver--0.1--0.2.sql
 PGFILEDESC = "pg_quicksilver - fail-closed heap/mirror read routing"
 
-REGRESS = routing failclosed permissions unprivileged unprivileged_confined prepared transactions explain invalidation reload shadow freshness robustness errors join_domains duckmem keywords joinalias lakeattach datetrunc cachedplan trim charcast cte aggdistinct uuidcmp widthbucket numeric trimjoin timefold composite combined
+REGRESS = routing failclosed permissions unprivileged unprivileged_confined prepared transactions explain invalidation reload shadow freshness robustness errors join_domains duckmem keywords joinalias lakeattach datetrunc cachedplan trim charcast cte aggdistinct uuidcmp widthbucket numeric trimjoin timefold composite combined timereuse
 REGRESS_OPTS = --use-existing --host=/tmp --port=$(or $(PPORT),5541) --user=postgres
 
 PG_CONFIG ?= /usr/lib/postgresql/17/bin/pg_config
