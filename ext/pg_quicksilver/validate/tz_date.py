@@ -23,7 +23,7 @@ Writes validate/results/tz_date.tsv (one row per zone, with the reason for a den
 --extension FILE, rewrites the generated block of the extension script between the BEGIN and END
 markers below.
 
-    python3 validate/tz_date.py --port 8410 --extension pg_quicksilver--0.1.sql
+    python3 validate/tz_date.py --port 8410 --extension pg_quicksilver--0.2.sql
 """
 import argparse
 import os

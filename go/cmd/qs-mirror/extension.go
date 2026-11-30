@@ -70,6 +70,10 @@ const (
 	extHeartbeat = time.Second
 	extRecheck   = time.Minute
 	extRetry     = 15 * time.Second
+	// The version of pg_quicksilver's SQL objects this sidecar was built for: the
+	// extension's default_version and ext/pg_quicksilver's QS_SQL_VERSION. A primary
+	// whose extension is another version is reported once (reconcile).
+	extSQLVersion = "0.2"
 )
 
 // castable are the types a pg_duckdb row field can be cast to as the heap
@@ -1034,7 +1038,7 @@ func extViewName(qualified string) string {
 func extQuote(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
 
 // extMirrorRole owns the mirror schema and its views. It is created by
-// pg_quicksilver--0.1.sql, and it is the only role that may read them
+// pg_quicksilver--0.2.sql, and it is the only role that may read them
 // (quicksilver_mirror_reader; pg_quicksilver's C code runs the mirror side as it).
 const extMirrorRole = "quicksilver_mirror_reader"
 
@@ -1093,14 +1097,23 @@ func (e *extLink) reconcile(ctx context.Context, conn *pgx.Conn, tables map[stri
 	}
 	e.checkedAt = time.Now()
 	var have, haveLakes, haveJoins bool
+	var sqlVersion string
 	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = $1),
 		to_regclass('quicksilver.lakes') IS NOT NULL,
-		to_regclass('quicksilver.join_domains') IS NOT NULL`, extName).Scan(&have, &haveLakes, &haveJoins); err != nil {
+		to_regclass('quicksilver.join_domains') IS NOT NULL,
+		coalesce((SELECT extversion FROM pg_extension WHERE extname = $1), '')`, extName).Scan(&have, &haveLakes, &haveJoins, &sqlVersion); err != nil {
 		e.log.Warn("could not ask the primary whether pg_quicksilver is installed", "err", err)
 		return
 	}
 	e.haveJoins = haveJoins
 	e.present = have && haveLakes
+	if have && sqlVersion != extSQLVersion {
+		// The mirror still works where the extension is older: what the newer
+		// release added is missing, and the router keeps those constructs on the heap.
+		e.say("sql_version", "the primary's pg_quicksilver SQL is not the version this sidecar expects; "+
+			"run ALTER EXTENSION pg_quicksilver UPDATE on the primary",
+			"installed", sqlVersion, "expected", extSQLVersion)
+	}
 	switch {
 	case !have:
 		e.say("absent", "pg_quicksilver is not installed in this database; no mirror relation is registered "+

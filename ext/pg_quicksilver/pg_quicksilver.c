@@ -104,6 +104,13 @@ PG_MODULE_MAGIC;
 
 #define QS_SCHEMA			"quicksilver"
 #define QS_EXTENSION		"pg_quicksilver"
+/*
+ * The version of the SQL objects this library expects (pg_quicksilver.control's default_version).
+ * A database whose extension is another version runs with what that version has: the allowlist
+ * rows and objects this library's release added are missing there, so the constructs they admit stay
+ * on the heap. qs_check_sql_version says so; ALTER EXTENSION pg_quicksilver UPDATE brings it here.
+ */
+#define QS_SQL_VERSION		"0.2"
 #define QS_SCAN_NAME		"QuicksilverRoute"
 #define QS_DUCKDB_SCAN_NAME	"DuckDBScan"
 #define QS_GENERIC_PENALTY	1.0e10
@@ -120,7 +127,7 @@ PG_MODULE_MAGIC;
 #define QS_ZONE_HOUR	2
 /* the statement casts a date to timestamptz (timestamptz(date)): the "timezone_date" table admits the zone */
 #define QS_ZONE_CAST	4
-/* The role the mirror side runs as; created by pg_quicksilver--0.1.sql (docs/40, "Ordinary roles") */
+/* The role the mirror side runs as; created by pg_quicksilver--0.2.sql (docs/40, "Ordinary roles") */
 #define QS_MIRROR_ROLE		"quicksilver_mirror_reader"
 
 /* ---------------------------------------------------------------- GUCs */
@@ -492,6 +499,7 @@ static bool qs_loading = false;		/* qs_load_registry runs: nothing may use the r
 static int	qs_in_ext = 0;			/* hooks and SQL functions of this extension on the stack */
 static List *qs_retired = NIL;		/* earlier generations of qs_cache_cxt: deleted by qs_retire_sweep */
 static bool qs_installed = false;	/* the extension exists in this database */
+static bool qs_version_warned = false;	/* this backend has said that the extension SQL is not QS_SQL_VERSION */
 static uint64 qs_registry_fp = 0;	/* digest of the registry as loaded (qs_registry_digest); 0 when not installed */
 static bool qs_registry_blocked = false;	/* the last load could not lock the registry tables without waiting */
 static Oid	qs_mirrors_relid = InvalidOid;
@@ -897,6 +905,44 @@ qs_array_has(TupleTableSlot *slot, int attno, const char *what)
 	return false;
 }
 
+/*
+ * The first option of a row that this library does not know, or NULL. An option narrows what an
+ * entry admits (cmp_only, constpos, zonecast, ...). A library that ignored one it did not know would
+ * admit the construct without that option's check, which is what an older library reading a newer
+ * release's rows would do. Such a row is not loaded: the construct stays on the heap.
+ */
+static const char *
+qs_array_unknown(TupleTableSlot *slot, int attno)
+{
+	static const char *const known[] = {"typmod", "finite", "io", "cmp", "cmp_only", "errors", "zone",
+		"constpos", "bucket", "zonecast", "hour", NULL};
+	bool		isnull;
+	Datum		d = slot_getattr(slot, attno, &isnull);
+	Datum	   *elems;
+	bool	   *nulls;
+	int			n,
+				i,
+				k;
+
+	if (isnull)
+		return NULL;
+	deconstruct_array_builtin(DatumGetArrayTypeP(d), TEXTOID, &elems, &nulls, &n);
+	for (i = 0; i < n; i++)
+	{
+		char	   *o;
+
+		if (nulls[i])
+			continue;
+		o = TextDatumGetCString(elems[i]);
+		for (k = 0; known[k] != NULL; k++)
+			if (strcmp(o, known[k]) == 0)
+				break;
+		if (known[k] == NULL)
+			return o;
+	}
+	return NULL;
+}
+
 /* allowlist columns: kind, ident, collation, volatility, options, verified_by, note */
 static void
 qs_load_allowlist(Snapshot snap)
@@ -928,6 +974,15 @@ qs_load_allowlist(Snapshot snap)
 		{
 			qs_problem("%s %s: no verified_by, ignored", kind, ident);
 			continue;
+		}
+		{
+			const char *unknown = qs_array_unknown(slot, 5);
+
+			if (unknown != NULL)
+			{
+				qs_problem("%s %s: option \"%s\" is not known to this library, ignored", kind, ident, unknown);
+				continue;
+			}
 		}
 		memset(&key, 0, sizeof(key));
 		if (strcmp(kind, "timezone") == 0)
@@ -2487,6 +2542,37 @@ qs_own_table(Oid nsp, Oid ext, const char *name)
 }
 
 /*
+ * The installed extension is not the version this library expects (an upgrade that has not been
+ * run, or one that ran on another release's library). The registry still loads and every
+ * answer is still the heap's or a proven one: an allowlist row or an object this library needs
+ * is missing, not wrong. So this is a problem for allowlist_problems() and one WARNING per
+ * backend, and nothing is refused.
+ */
+static void
+qs_check_sql_version(Oid ext)
+{
+	HeapTuple	tup = SearchSysCache1(EXTENSIONOID, ObjectIdGetDatum(ext));
+	bool		isnull = true;
+	char	   *have = NULL;
+
+	if (!HeapTupleIsValid(tup))
+		return;
+	have = TextDatumGetCString(SysCacheGetAttr(EXTENSIONOID, tup, Anum_pg_extension_extversion, &isnull));
+	ReleaseSysCache(tup);
+	if (isnull || strcmp(have, QS_SQL_VERSION) == 0)
+		return;
+	qs_problem("extension SQL is %s, this library is %s: run ALTER EXTENSION pg_quicksilver UPDATE "
+			   "(until then the constructs of the newer allowlist stay on the heap)", have, QS_SQL_VERSION);
+	if (!qs_version_warned)
+	{
+		qs_version_warned = true;
+		ereport(WARNING,
+				(errmsg("pg_quicksilver: the extension SQL is version %s but this library expects %s", have, QS_SQL_VERSION),
+				 errhint("Run ALTER EXTENSION pg_quicksilver UPDATE. Until then the constructs it adds stay on the heap.")));
+	}
+}
+
+/*
  * Make the registry and the allowlist current. Called only at entry points,
  * where nothing holds a pointer into the cache: an invalidation only clears
  * the flag, the memory is replaced here.
@@ -2971,6 +3057,7 @@ qs_load_registry(void)
 	if (!OidIsValid(qs_mirrors_relid) || !OidIsValid(qs_allowlist_relid))
 		return;
 	qs_installed = true;
+	qs_check_sql_version(ext);
 	qs_lakes_relid = qs_own_table(nsp, ext, "lakes");
 	/* optional: an extension without it simply has no join rewrites */
 	qs_joins_relid = qs_own_table(nsp, ext, "join_domains");

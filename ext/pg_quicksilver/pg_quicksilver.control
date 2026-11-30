@@ -1,5 +1,5 @@
 comment = 'fail-closed routing of read queries between heap tables and their columnar mirrors'
-default_version = '0.1'
+default_version = '0.2'
 module_pathname = '$libdir/pg_quicksilver'
 relocatable = false
 schema = quicksilver

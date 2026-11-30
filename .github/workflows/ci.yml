@@ -639,6 +639,15 @@ jobs:
       - name: make installcheck
         run: make -C ext/pg_quicksilver installcheck PPORT=5580
 
+      # An existing 0.1 of each of the three shapes it has had, upgraded to 0.2 with
+      # ALTER EXTENSION UPDATE (validate/upgrade). Each shape's script is put in the extension
+      # directory for one CREATE EXTENSION, which only root may write, hence sudo.
+      - name: upgrade from each 0.1 shape to 0.2
+        run: |
+          set -euo pipefail
+          sudo -E env "PATH=$PATH" python3 -I ext/pg_quicksilver/validate/upgrade/upgrade_test.py \
+            --port 5580 --sharedir "$(/usr/lib/postgresql/17/bin/pg_config --sharedir)/extension"
+
       - name: regression diffs, if any
         if: failure()
         run: |

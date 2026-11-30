@@ -42,7 +42,7 @@ from equality import load, ordered, run, REPO  # noqa: E402
 
 MARK = "widen.py"
 LOST = "PostgreSQL can raise an error here"
-SQLFILE = os.path.join(HERE, "..", "pg_quicksilver--0.1.sql")
+SQLFILE = os.path.join(HERE, "..", "pg_quicksilver--0.2.sql")
 BEGIN, END = "-- BEGIN widened by validate/widen.py", "-- END widened by validate/widen.py"
 CMP = {"=", "<>", "<", "<=", ">", ">="}
 ORD = {"<", "<=", ">", ">="}
@@ -447,7 +447,7 @@ if __name__ == "__main__":
     ap.add_argument("--apply", help="a previous result: propose exactly its entries, and only prune")
     ap.add_argument("--min-evidence", type=int, default=3)
     ap.add_argument("--label", default="real path, hot standby")
-    ap.add_argument("--splice", help="write a result's entries into pg_quicksilver--0.1.sql and exit")
+    ap.add_argument("--splice", help="write a result's entries into pg_quicksilver--0.2.sql and exit")
     args = ap.parse_args()
     if args.splice:
         splice(args.splice)

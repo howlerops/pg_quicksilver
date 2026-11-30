@@ -26,7 +26,7 @@ cp "${DUCK_LIB:-$STOCK/lib}/pg_duckdb.so" "${DUCK_LIB:-$STOCK/lib}/libduckdb.so"
 cp "${DUCK_SHARE:-/usr/share/postgresql/17/extension}"/pg_duckdb* "$CA/share/extension/" || exit 1
 B=${BASE:-/var/lib/postgresql/qsint}-cabuild    # beside the cluster, never a shared path
 rm -rf "$B"; mkdir -p "$B"
-cp -r "$HERE"/../../{pg_quicksilver.c,pg_quicksilver.control,pg_quicksilver--0.1.sql,Makefile,sql,expected} "$B/"
+cp -r "$HERE"/../../{pg_quicksilver.c,pg_quicksilver.control,pg_quicksilver--0.2.sql,Makefile,sql,expected} "$B/"
 ( cd "$B" && make PG_CONFIG=$PG/pg_config with_llvm=no >/dev/null && make PG_CONFIG=$PG/pg_config with_llvm=no install >/dev/null ) || exit 1
 chown -R postgres:postgres "$B"
 DB_ROUTE=none "$HERE/setup.sh" >/dev/null || exit 1

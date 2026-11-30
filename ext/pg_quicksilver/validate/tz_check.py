@@ -26,7 +26,7 @@ denial) and validate/results/tz_check.txt (counts); with --extension FILE it
 rewrites the generated time-zone block of the extension script (between the
 BEGIN/END markers). Run it against a primary with pg_duckdb and pg_quicksilver:
 
-    python3 validate/tz_check.py --port 5593 --extension pg_quicksilver--0.1.sql
+    python3 validate/tz_check.py --port 5593 --extension pg_quicksilver--0.2.sql
 """
 import argparse
 import datetime as dt
