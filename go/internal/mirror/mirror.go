@@ -120,6 +120,14 @@ type State struct {
 	// column named by the option and absent here is still served as text. See
 	// numeric_optin.go.
 	NumericScales map[string]int32 `json:"numeric_scales,omitempty"`
+
+	// KeyCols is the primary key the files were keyed by, in key order. It is
+	// what a restart compares the live catalog against: a primary key changed
+	// by ALTER TABLE while the sidecar was down is then found, not resumed
+	// under the new key (keychange.go). Empty on a mirror written before this
+	// was recorded; such a mirror adopts the live key at its first start and
+	// says so.
+	KeyCols []string `json:"key_cols,omitempty"`
 }
 
 type Table struct {
@@ -158,6 +166,8 @@ type Table struct {
 	// decimalKey is whether the primary key is a numeric, whose identity is
 	// its value and not its spelling. See keyMode in index.go.
 	decimalKey bool
+	// boolKey is whether the primary key is a single boolean column: keyBool.
+	boolKey bool
 
 	// notNull is the columns the caller says the source declares NOT NULL
 	// now, which a file written now holds as REQUIRED. See nullability.go.
@@ -335,17 +345,6 @@ func NewKeyed(root, schema, table string, keys []string, cols map[string]string,
 			return nil, fmt.Errorf("%s.%s: primary key column %s is not a column of the table", schema, table, c)
 		}
 	}
-	if len(keys) > 1 {
-		// A boolean's Go value prints as true and false; the stream sends t and f.
-		// A single boolean key has the same problem and is left as it was; a
-		// composite one is refused by name, since it would never match.
-		for _, c := range keys {
-			if pt := strings.ToLower(strings.TrimSpace(cols[c])); pt == "boolean" || pt == "bool" {
-				return nil, fmt.Errorf("%s.%s: composite primary key member %s is boolean, which the mirror cannot key (not supported)",
-					schema, table, c)
-			}
-		}
-	}
 	t := &Table{
 		Qualified: schema + "." + table,
 		Key:       keys[0],
@@ -357,6 +356,7 @@ func NewKeyed(root, schema, table string, keys []string, cols map[string]string,
 	if len(keys) == 1 {
 		t.numericKey = keyModeOf(cols[keys[0]]) == keyInt
 		t.decimalKey = keyModeOf(cols[keys[0]]) == keyDecimal
+		t.boolKey = keyModeOf(cols[keys[0]]) == keyBool
 	}
 	for _, sub := range []string{"base", "delta", "dv", "index"} {
 		if err := os.MkdirAll(filepath.Join(t.Dir, sub), 0o755); err != nil {
@@ -699,6 +699,12 @@ func (t *Table) saveState() error {
 	}
 	if t.broken {
 		return ErrNeedsReopen
+	}
+	// A manifest with no recorded key takes the key the table is built with.
+	// A recorded key is never overwritten here: a halted table keeps the key
+	// its files were keyed by, which is what the halt is about.
+	if len(t.State.KeyCols) == 0 {
+		t.State.KeyCols = slices.Clone(t.KeyCols)
 	}
 	// Two things the manifest records about its own files, brought up to
 	// date here because this is the one place every manifest passes through:

@@ -531,6 +531,9 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 	}
 
 	tables := map[string]*mirror.Table{}
+	// keyFaults holds, per table, a primary-key or replica-identity cause that
+	// the live catalog still has. A rebuild cannot cure it, so it is refused.
+	keyFaults := map[string]string{}
 	// Every way out of here abandons these Tables: supervise calls runMirror
 	// again and that opens new ones. Left open, each kept its key index mapped
 	// and a timer that would go on unlinking files in a directory the new
@@ -565,6 +568,32 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 		}
 		if err := t.AttachJoinDomains(jd); err != nil {
 			return fmt.Errorf("%s: %w", qualified, err)
+		}
+		// The key the files were keyed by, against the catalog's (keychange.go).
+		// A table that already halted keeps its reason.
+		adopted, fault := t.CheckKeyOnStart()
+		if adopted {
+			log.Warn("adopted the live primary key: this mirror records no key (written before "+
+				"keys were recorded), so a primary key changed while the sidecar was down before "+
+				"this version cannot be detected",
+				"table", qualified, "key", strings.Join(keys, ","))
+		}
+		// The replica identity the catalog has now: a NOTHING identity, or one
+		// that does not carry the key, is a fault a rebuild does not cure.
+		replKind, replCols, err := ddl.ReplicaIdentity(ctx, conn, schema, name)
+		if err != nil {
+			return fmt.Errorf("%s: %w", qualified, err)
+		}
+		if identFault := t.KeyFault(keys, replKind, replCols); identFault != "" {
+			keyFaults[qualified] = identFault
+			if fault == "" {
+				fault = identFault
+			}
+		}
+		if fault != "" && t.Halted() == "" {
+			if err := t.Halt(fault); err != nil {
+				return err
+			}
 		}
 		if t.BackfillDue() {
 			// Configured but not complete: the files were written before the
@@ -602,6 +631,16 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 	}
 	for q, t := range tables {
 		haltedNow[q] = t.Halted()
+	}
+	// A rebuild does not cure a replica identity that still does not carry the
+	// key: the request is refused, the table stays out of service, and the
+	// reason says what to change first.
+	for q, reason := range keyFaults {
+		if requested[q] && haltedNow[q] != "" {
+			log.Error("rebuild refused: the cause is still present", "table", q, "reason", reason)
+			_ = os.Remove(filepath.Join(tables[q].Dir, rebuildMarker))
+			requested[q] = false
+		}
 	}
 	hplan := planHalted(haltedNow, requested)
 	for _, q := range hplan.Stale {
@@ -1458,6 +1497,25 @@ func evolve(
 			continue
 		}
 		schema, name, _ := strings.Cut(qualified, ".")
+		// A changed primary key or replica identity is not a column change, so
+		// the column diff below cannot see it. It halts the table (keychange.go).
+		keys, err := ddl.PrimaryKeyColumns(ctx, conn, schema, name)
+		if errors.Is(err, ddl.ErrNoPrimaryKey) {
+			keys = nil
+		} else if err != nil {
+			return err
+		}
+		replKind, replCols, err := ddl.ReplicaIdentity(ctx, conn, schema, name)
+		if err != nil {
+			return err
+		}
+		if reason := t.KeyFault(keys, replKind, replCols); reason != "" {
+			if err := t.Halt(reason); err != nil {
+				return err
+			}
+			recordHalt(log, h, qualified, t)
+			continue
+		}
 		live, liveOrder, err := ddl.LiveColumns(ctx, conn, schema, name)
 		if err != nil {
 			return err

@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -309,5 +310,8 @@ func (t *Table) finishSnapshot() error {
 	// These rows were read from the source, by this binary: whatever the
 	// files they replace held, the new ones are at the current writer format.
 	t.freshContents = true
+	// The rows just read are keyed by the table's current key, so that is the
+	// key the manifest records, whatever a halted predecessor recorded (keychange.go).
+	t.State.KeyCols = slices.Clone(t.KeyCols)
 	return t.saveState()
 }
