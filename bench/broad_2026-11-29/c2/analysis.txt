@@ -1,0 +1,217 @@
+====================================================================================================
+1. COUNTS
+====================================================================================================
+statements (H records): 1241   by source: {'exactness/01_comparison_ordering.sql': 60, 'exactness/02_arithmetic.sql': 65, 'exactness/03_aggregates.sql': 70, 'exactness/04_window.sql': 36, 'exactness/05_strings.sql': 75, 'exactness/06_casts.sql': 72, 'exactness/07_datetime.sql': 71, 'exactness/08_json.sql': 54, 'exactness/09_conditional.sql': 35, 'exactness/10_set_operations.sql': 30, 'exactness/11_joins_subqueries.sql': 48, 'exactness/12_limit_offset.sql': 36, 'exactness/13_functions.sql': 44, 'exactness/14_columns_as_stored.sql': 32, 'corpus_own.sql': 121, 'corpus_seed.sql': 293, 'corpus_tz.sql': 24, 'corpus_join.sql': 75}
+  H: records 1241  status {'ok': 1211, 'error': 30}
+  A: records 1241  status {'ok': 1211, 'error': 30}
+  F: records 1241  status {'ok': 1211, 'error': 30}
+  M: records 1241  status {'ok': 1192, 'error': 49}
+H ok: 1211   (H errors/timeouts excluded from every comparison: 30)
+
+A (auto) stayed on heap / answered by mirror:
+  mirror: 37   heap: 1047   mixed across runs: 0   other: 127
+  top 10 heap reasons:
+     1025  cheap on the heap   [e.g. cost 166 under 10000, 2014 rows from mirrored tables under 50000]
+      127  (no decision row)   [e.g. ]
+       21  construct not on the allowlist   [e.g. feature sublink_all]
+        1  reads a relation with no usable mirror   [e.g. also reads a relation that is not registered]
+
+F (mirror) answered by mirror / refused:
+  mirror: 530   heap: 549   mixed across runs: 5   other: 127
+  top 10 refusal reasons:
+      544  construct not on the allowlist   [e.g. operator pg_catalog.<(double precision,double precision)]
+      127  (no decision row)   [e.g. ]
+        7  mirror is not fresh enough   [e.g. public.orders: mirror is at 0/F1D4868, this node is at 0/F1D49F0 (392 WAL bytes behind; quicksilver.max_lag = 0 routes o]
+        2  routed   [e.g. quicksilver.route = mirror]
+        1  reads a relation with no usable mirror   [e.g. also reads a relation that is not registered]
+
+M (Mason): answered 1192   error/timeout 49
+  top 10 Mason error messages:
+        8  [22003 error] integer out of range
+        5  [22012 error] division by zero
+        4  [22003 error] bigint out of range
+        2  [0A000 error] ORDER BY an inet value is not supported by Mason (Postgres orders addresses by network, then host)
+        2  [0A000 error] Mason cannot yet answer this statement exactly as Postgres would: it uses the operator *(smallint,smallint), w
+        1  [0A000 error] sum() of a real is not supported by Mason (Postgres adds in single precision)
+        1  [0A000 error] Mason cannot yet answer this statement exactly as Postgres would: it uses the aggregate regr_slope(double prec
+        1  [0A000 error] sum() of an interval is not supported by Mason
+        1  [0A000 error] Mason cannot yet answer this statement exactly as Postgres would: it uses the window function string_agg(text,
+        1  [0A000 error] Mason cannot yet answer this statement exactly as Postgres would: it uses the function like_escape(text,text),
+
+====================================================================================================
+2. CORRECTNESS (vs H; statements where H ok)
+====================================================================================================
+A: same 1211 | different rows 0 | different RowDescription 0 | errored 0 (timeouts 0) | missing 0
+F: same 1211 | different rows 0 | different RowDescription 0 | errored 0 (timeouts 0) | missing 0
+M: same 1164 | different rows 11 | different RowDescription 16 | errored 20 (timeouts 0) | missing 0
+  DIFFERENT examples (up to 15):
+    [diff_desc] SELECT id, e FROM t_str WHERE id <= 40 ORDER BY e, id  rows H=40 M=40
+    [diff_desc] SELECT e, count(*) AS n FROM t_str GROUP BY e ORDER BY e  rows H=5 M=5
+    [diff_desc] SELECT min(e) AS lo, max(e) AS hi FROM t_str  rows H=1 M=1
+    [diff_rows] SELECT sqrt(2) AS a, sqrt(16::numeric) AS b, cbrt(27) AS c, exp(1) AS d, ln(10) AS e, log(100) AS f  rows H=1 M=1
+    [diff_rows] SELECT @ -5 AS a, |/ 16 AS c, ||/ 27 AS d  rows H=1 M=1
+    [diff_rows] SELECT stddev(d) AS sd, var_pop(d) AS vp, stddev_pop(d) AS sp, var_samp(d) AS vs FROM t_num WHERE id < 9000  rows H=1 M=1
+    [diff_desc] SELECT e, string_agg(id::text, ',' ORDER BY id) AS ids FROM t_str WHERE id <= 30 GROUP BY e ORDER BY e  rows H=5 M=5
+    [diff_desc] SELECT region, tier, count(*) AS n FROM customers GROUP BY ROLLUP (region, tier) ORDER BY region NULLS LAST, tier NULLS LAST, n  rows H=37 M=37
+    [diff_desc] SELECT region, tier, count(*) AS n FROM customers GROUP BY GROUPING SETS ((region), (tier), ()) ORDER BY region NULLS LAST, tier NULLS LAST, n  rows H=12 M=12
+    [diff_rows] SELECT count(*) AS n FROM t_str WHERE g ILIKE 'İstanbul'  rows H=1 M=1
+    [diff_rows] SELECT count(*) AS n FROM t_str WHERE t ~ '^[[:alpha:]]+$'  rows H=1 M=1
+    [diff_desc] SELECT 'happy'::mood AS a, 'ok'::mood < 'happy'::mood AS in_enum_order  rows H=1 M=1
+    [diff_rows] SELECT i AS v FROM t_num WHERE id <= 5 UNION SELECT n FROM t_num WHERE id <= 5  rows H=10 M=10
+    [diff_rows] SELECT n AS v FROM t_num WHERE id IN (9004, 9005) UNION SELECT nu FROM t_num WHERE id IN (9004, 9005)  rows H=2 M=2
+    [diff_rows] SELECT ch AS v FROM t_str WHERE id <= 40 INTERSECT SELECT g FROM t_str  rows H=37 M=2
+  ERRORED examples (up to 5):
+    [err:error] SELECT id, ip FROM t_str WHERE ip IS NOT NULL ORDER BY ip, id LIMIT 40  -> ORDER BY an inet value is not supported by Mason (Postgres orders addresses by network, then host)
+    [err:error] SELECT sum(r) AS s FROM t_num WHERE id < 9000  -> sum() of a real is not supported by Mason (Postgres adds in single precision)
+    [err:error] SELECT corr(i, d) AS c, covar_pop(i, d) AS cp, regr_slope(d, i) AS slope FROM t_num WHERE id < 9000  -> Mason cannot yet answer this statement exactly as Postgres would: it uses the aggregate regr_slope(double precision,doub
+    [err:error] SELECT sum(iv) AS total, avg(iv) AS mean, max(iv) AS longest FROM t_time WHERE id < 100  -> sum() of an interval is not supported by Mason
+    [err:error] SELECT id, string_agg(g, '' ) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS pair FROM t_str WHERE id <= 30 ORDER BY id  -> Mason cannot yet answer this statement exactly as Postgres would: it uses the window function string_agg(text,text), whi
+
+====================================================================================================
+3. SPEED DISTRIBUTIONS  (ratio = median_ms(X)/median_ms(Y); X faster by >1.25x when ratio < 0.8,
+   Y faster by >1.25x when ratio > 1.25; only statements where both sides are correct vs H)
+====================================================================================================
+
+(a) statements reading public.orders
+  H/A                          n=72    p10=0.966   p25=1.176   p50=1.605   p75=2.898   p90=4.822    X faster>1.25x: 4     Y faster>1.25x: 47   
+  H/F (mirror-answered only)   n=47    p10=0.019   p25=0.384   p50=1.997   p75=3.619   p90=4.694    X faster>1.25x: 13    Y faster>1.25x: 33   
+  M/F                          n=66    p10=0.165   p25=0.406   p50=0.545   p75=0.810   p90=0.969    X faster>1.25x: 49    Y faster>1.25x: 4    
+  M/A                          n=66    p10=0.178   p25=0.389   p50=0.656   p75=1.209   p90=55.835   X faster>1.25x: 39    Y faster>1.25x: 17   
+
+(b) statements not reading public.orders
+  H/A                          n=1139  p10=0.644   p25=0.809   p50=1.028   p75=1.319   p90=1.743    X faster>1.25x: 272   Y faster>1.25x: 352  
+  H/F (mirror-answered only)   n=483   p10=0.009   p25=0.031   p50=0.131   p75=0.311   p90=0.449    X faster>1.25x: 482   Y faster>1.25x: 0    
+  M/F                          n=1098  p10=0.621   p25=0.912   p50=6.812   p75=34.641  p90=73.951   X faster>1.25x: 218   Y faster>1.25x: 710  
+  M/A                          n=1098  p10=3.072   p25=5.490   p50=20.052  p75=49.408  p90=79.463   X faster>1.25x: 2     Y faster>1.25x: 1092 
+
+====================================================================================================
+4. ABSOLUTE MEDIAN ms PER CONFIGURATION (statements that ran ok, whether or not correct)
+====================================================================================================
+(a) reading public.orders
+  H  n=72    p50=55.074     p90=94.387    
+  A  n=72    p50=21.452     p90=67.412    
+  F  n=72    p50=24.909     p90=67.136    
+  M  n=68    p50=14.360     p90=28.180    
+(b) not reading public.orders
+  H  n=1139  p50=0.569      p90=9.871     
+  A  n=1139  p50=0.483      p90=9.891     
+  F  n=1139  p50=1.991      p90=26.144    
+  M  n=1124  p50=14.348     p90=33.188    
+
+====================================================================================================
+5. WHERE WE LOSE (F vs M, both correct)
+====================================================================================================
+statements with F and M both correct: 1164
+
+20 largest F/M time ratio (F slower than M):
+  ratio   12.54   F       97.2 ms   M        7.8 ms   SELECT count(*) FROM public.orders WHERE amount > 990 AND random() >= 0
+  ratio   11.12   F      130.1 ms   M       11.7 ms   SELECT sum(amount * 2), sum(amount + 1), sum(amount - 1) FROM public.orders
+  ratio    9.02   F       61.6 ms   M        6.8 ms   SELECT count(*), sum(amount)::float8 FROM public.orders
+  ratio    8.26   F       53.6 ms   M        6.5 ms   SELECT count(*) FROM public.orders WHERE created_at < now()
+  ratio    7.00   F       59.3 ms   M        8.5 ms   SELECT sum(amount) / count(*) FROM public.orders
+  ratio    6.24   F       35.8 ms   M        5.7 ms   SELECT current_date, count(*) FROM public.orders
+  ratio    6.16   F       49.0 ms   M        8.0 ms   SELECT avg(amount) FROM public.orders
+  ratio    5.98   F       82.2 ms   M       13.8 ms   SELECT status, count(*) FROM public.orders GROUP BY status ORDER BY status
+  ratio    5.48   F       40.3 ms   M        7.4 ms   SELECT count(*) FROM public.orders WHERE id / 2 = 5
+  ratio    5.36   F       76.3 ms   M       14.2 ms   SELECT id, amount FROM public.orders ORDER BY amount DESC, id LIMIT 10
+  ratio    4.67   F       46.0 ms   M        9.8 ms   SELECT sum(id * 2), sum(customer_id + 1), sum(id - customer_id) FROM public.orders
+  ratio    4.61   F       67.3 ms   M       14.6 ms   SELECT sum(CASE WHEN status = 'paid' THEN amount ELSE 0 END), sum(CASE WHEN status = 'new' THEN 1 ELSE 0 END) FROM public.orders
+  ratio    3.28   F       60.7 ms   M       18.5 ms   SELECT count(*) FROM public.orders WHERE created_at::date = '2024-01-05'
+  ratio    3.12   F       18.5 ms   M        5.9 ms   SELECT min(si), max(si), count(si) FROM public.qs_types
+  ratio    3.04   F       44.1 ms   M       14.5 ms   SELECT count(DISTINCT customer_id) FROM public.orders
+  ratio    3.01   F       18.5 ms   M        6.1 ms   SELECT count(*) AS n FROM orders WHERE placed >= '2023-03-12' AND placed < '2023-03-13'
+  ratio    3.00   F       18.7 ms   M        6.2 ms   SELECT count(*) AS n FROM t_num WHERE b IS UNKNOWN
+  ratio    2.97   F       16.6 ms   M        5.6 ms   SELECT count(*) AS n FROM t_str WHERE g LIKE 'back\\slash'
+  ratio    2.95   F       49.5 ms   M       16.7 ms   SELECT count(*) FROM public.orders WHERE status < 'paid'
+  ratio    2.90   F       18.9 ms   M        6.5 ms   SELECT min(tz), max(tz), count(tz) FROM public.qs_types
+
+20 largest absolute gap (F ms minus M ms, F slower):
+  gap      118.4 ms   F      130.1 ms   M       11.7 ms   SELECT sum(amount * 2), sum(amount + 1), sum(amount - 1) FROM public.orders
+  gap       89.5 ms   F       97.2 ms   M        7.8 ms   SELECT count(*) FROM public.orders WHERE amount > 990 AND random() >= 0
+  gap       68.5 ms   F       82.2 ms   M       13.8 ms   SELECT status, count(*) FROM public.orders GROUP BY status ORDER BY status
+  gap       62.1 ms   F       76.3 ms   M       14.2 ms   SELECT id, amount FROM public.orders ORDER BY amount DESC, id LIMIT 10
+  gap       54.8 ms   F       61.6 ms   M        6.8 ms   SELECT count(*), sum(amount)::float8 FROM public.orders
+  gap       52.7 ms   F       67.3 ms   M       14.6 ms   SELECT sum(CASE WHEN status = 'paid' THEN amount ELSE 0 END), sum(CASE WHEN status = 'new' THEN 1 ELSE 0 END) FROM public.orders
+  gap       50.9 ms   F       59.3 ms   M        8.5 ms   SELECT sum(amount) / count(*) FROM public.orders
+  gap       47.1 ms   F       53.6 ms   M        6.5 ms   SELECT count(*) FROM public.orders WHERE created_at < now()
+  gap       42.2 ms   F       60.7 ms   M       18.5 ms   SELECT count(*) FROM public.orders WHERE created_at::date = '2024-01-05'
+  gap       41.0 ms   F       49.0 ms   M        8.0 ms   SELECT avg(amount) FROM public.orders
+  gap       40.4 ms   F       67.7 ms   M       27.3 ms   SELECT date_trunc('hour', created_at) AS h, count(*) FROM public.orders GROUP BY 1 ORDER BY 1 LIMIT 40
+  gap       38.8 ms   F       66.0 ms   M       27.2 ms   SELECT date_trunc('month', created_at) AS m, sum(amount) AS s FROM public.orders GROUP BY 1 ORDER BY 1
+  gap       36.1 ms   F       46.0 ms   M        9.8 ms   SELECT sum(id * 2), sum(customer_id + 1), sum(id - customer_id) FROM public.orders
+  gap       32.9 ms   F       40.3 ms   M        7.4 ms   SELECT count(*) FROM public.orders WHERE id / 2 = 5
+  gap       32.7 ms   F       49.5 ms   M       16.7 ms   SELECT count(*) FROM public.orders WHERE status < 'paid'
+  gap       30.1 ms   F       35.8 ms   M        5.7 ms   SELECT current_date, count(*) FROM public.orders
+  gap       29.8 ms   F       47.7 ms   M       17.9 ms   SELECT x.b, count(*), sum(y.bi) FROM public.qs_types x JOIN public.qs_types y ON y.id = x.bi JOIN public.qs_types z ON z.id = y.id GROUP BY x.b
+  gap       29.6 ms   F       44.1 ms   M       14.5 ms   SELECT count(DISTINCT customer_id) FROM public.orders
+  gap       21.0 ms   F       37.7 ms   M       16.7 ms   SELECT (SELECT max(i) FROM t_num WHERE id < 9000) AS hi, (SELECT min(n) FROM t_num) AS lo, (SELECT g FROM t_str WHERE id = 1) AS g1, (SELECT i FROM t_num WHERE 
+  gap       20.8 ms   F       34.9 ms   M       14.0 ms   SELECT count(*) FROM ex.jord o JOIN ex.jcust c ON c.id = o.cust JOIN ex.jord p ON p.id = o.id WHERE o.qty >= 3
+
+feature table (F/M over statements both correct; A/H over statements where A is correct)
+  feature                   n F/M    med F/M  n A/H    med A/H
+  join                        119       1.10    121       1.01
+  group by                    136       1.07    142       0.95
+  order by                    811       0.36    836       0.99
+  distinct                     16       0.06     16       0.90
+  window over (                40       0.04     41       0.74
+  date_trunc                   31       0.78     31       0.76
+  like/ilike/regex             36       0.11     39       0.86
+  count(distinct                7       0.10      7       1.06
+  jsonb ops (-> #>)            22       0.02     25       0.99
+  subquery (select             54       1.43     54       0.80
+  limit                        92       1.14     98       0.99
+  interval                     21       0.02     21       0.95
+  timestamptz                  22       0.05     22       0.96
+  case                         19       0.09     20       0.88
+  aggregate w/o group by      237       0.83    247       0.79
+
+====================================================================================================
+6. WHERE MASON LOSES OR FAILS
+====================================================================================================
+20 largest M/F time ratio (Mason slower than F), both correct:
+  ratio  486.17   M       66.9 ms   F        0.1 ms   SELECT id, jsonb_typeof(jb -> 'price') AS price_t, jsonb_typeof(jb -> 'tags') AS tags_t, jsonb_typeof(jb -> 'n' -> 'y') AS y_t FROM t_doc WHERE id <= 10 ORDER B
+  ratio  194.05   M       16.9 ms   F        0.1 ms   SELECT x, y FROM (VALUES (1, 'a'), (1, NULL), (NULL, 'b')) AS v(x, y) ORDER BY x NULLS FIRST, y NULLS FIRST
+  ratio  191.22   M       24.1 ms   F        0.1 ms   SELECT upper('straße') AS a, lower('İSTANBUL') AS b, upper('éclair') AS c, lower('ÀÉÎÕÜ') AS d, upper('ǆ') AS e, initcap('hello wORLD foo-bar') AS f
+  ratio  172.77   M       17.5 ms   F        0.1 ms   SELECT x FROM unnest(ARRAY['b', 'a', 'C', 'é', 'B', 'z', 'Z', '_', '1', ' ']) AS x ORDER BY x
+  ratio  168.95   M       16.7 ms   F        0.1 ms   SELECT 'a' AS v UNION SELECT 'A' UNION SELECT 'a ' ORDER BY v
+  ratio  167.67   M       13.4 ms   F        0.1 ms   SELECT coalesce(NULL, NULL, 3) AS a, nullif(1, 1) AS b, nullif(1, 2) AS c, greatest(1, 5, 3) AS d, least('b', 'a') AS e
+  ratio  146.89   M       23.6 ms   F        0.2 ms   SELECT id, (id::text || '.5')::numeric AS n, (id::text || '.5')::float8 AS f FROM t_num WHERE id <= 10 ORDER BY id
+  ratio  143.43   M       15.5 ms   F        0.1 ms   SELECT id, (d + 1)::text AS s, (d - 1) AS prev FROM t_time WHERE id IN (9011, 9012, 9013, 9014) ORDER BY id
+  ratio  136.32   M       17.5 ms   F        0.1 ms   SELECT id, jsonb_array_length(jb -> 'tags') AS n_tags FROM t_doc WHERE id <= 30 ORDER BY id
+  ratio  135.77   M       15.4 ms   F        0.1 ms   SELECT x FROM unnest(string_to_array('b,a,c', ',')) AS x ORDER BY x
+  ratio  132.33   M       17.1 ms   F        0.1 ms   SELECT jsonb_object_agg(id, g ORDER BY id) AS j FROM t_num WHERE id <= 4
+  ratio  131.96   M       21.0 ms   F        0.2 ms   SELECT id, key FROM t_doc, jsonb_object_keys(jb) AS key WHERE id <= 3 ORDER BY id, key
+  ratio  128.02   M       24.5 ms   F        0.2 ms   SELECT id, to_char(ts, 'YYYY-MM-DD HH24:MI:SS') AS iso, to_char(ts, 'DD Mon YYYY') AS pretty, to_char(ts, 'Day, DDth Month') AS wordy FROM t_time WHERE id <= 30
+  ratio  122.13   M       20.6 ms   F        0.2 ms   SELECT id, extract(epoch FROM (tz - LAG(tz) OVER (ORDER BY id))) / 3600 AS hours_gap FROM t_time WHERE id <= 20 ORDER BY id
+  ratio  121.51   M       18.8 ms   F        0.2 ms   SELECT id, ts + INTERVAL '1 day' AS a, ts - INTERVAL '90 minutes' AS b, ts + INTERVAL '1 month 2 days' AS c FROM t_time WHERE id <= 30 ORDER BY id
+  ratio  119.51   M       18.8 ms   F        0.2 ms   SELECT id FROM t_num WHERE (si, i) < (0, 0) AND id < 100 ORDER BY id
+  ratio  116.58   M        8.9 ms   F        0.1 ms   SELECT greatest('apple', 'Banana', 'cherry') AS g, least('apple', 'Banana', 'cherry') AS l
+  ratio  115.89   M       19.9 ms   F        0.2 ms   SELECT id, jsonb_path_query_first(jb, '$.tags[0]') AS tag0, jb @? '$.n.x ? (@ > 5)' AS x_gt_5 FROM t_doc WHERE id <= 20 ORDER BY id
+  ratio  115.78   M       15.6 ms   F        0.1 ms   SELECT id, i::numeric(6,2) AS nn FROM t_num WHERE id BETWEEN 9003 AND 9013 ORDER BY id
+  ratio  115.70   M       15.5 ms   F        0.1 ms   SELECT 'a' < 'B' AS a_lt_upper_b, 'a' < 'b' AS a_lt_b, 'Z' < 'a' AS upper_z_lt_a, 'é' < 'f' AS eacute_lt_f
+
+Mason feature table (over all H-ok statements; M/F ratio over both-correct)
+  feature                       n  M err M diff  n M/F    med M/F
+  join                        121      1      1    119       0.91
+  group by                    142      1      5    136       0.93
+  order by                    836     11     14    811       2.75
+  distinct                     16      0      0     16      17.39
+  window over (                41      1      0     40      25.73
+  date_trunc                   31      0      0     31       1.29
+  like/ilike/regex             39      1      2     36       9.11
+  count(distinct                7      0      0      7      10.03
+  jsonb ops (-> #>)            25      3      0     22      51.72
+  subquery (select             54      0      0     54       0.70
+  limit                        98      3      3     92       0.88
+  interval                     21      0      0     21      43.52
+  timestamptz                  22      0      0     22      21.12
+  case                         20      0      1     19      11.51
+  aggregate w/o group by      247      6      4    237       1.21
+
+M statements with H ok where Mason is not correct, by sqlstate/status:
+     17  err:error 0A000
+     16  diff_desc 
+     11  diff_rows 
+      1  err:error 42703
+      1  err:error 42P01
+      1  err:error 42883

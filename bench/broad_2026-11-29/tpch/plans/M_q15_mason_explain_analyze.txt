@@ -1,0 +1,60 @@
+Mason: answered from the synced tables
+  public.lineitem (about 6,001,215 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  public.supplier (about 10,000 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  Sent to the engine: WITH revenue AS (SELECT l_suppkey AS supplier_no, sum(CAST(l_extendedprice AS decimal(38, 2)) * (1 - l_discount)) AS total_revenue, sum(CAST(l_extendedprice AS decimal(38, 2)) * (1 - l_discount)) AS __mason_cell_0 FROM lineitem WHERE l_shipdate >= CAST('1996-01-01'::date AS date) AND l_shipdate < CAST('1996-04-01'::date AS date) GROUP BY 1) SELECT s_suppkey AS s_suppkey, s_name AS s_name, s_address AS s_address, s_phone AS s_phone, total_revenue AS total_revenue, revenue.__mason_cell_0 AS __mason_cell_0 FROM supplier, revenue WHERE s_suppkey = supplier_no AND total_revenue = ((SELECT max(total_revenue) AS max FROM revenue)) ORDER BY s_suppkey
+  Computed by Mason after the engine: column 5 "total_revenue": Postgres's exact numeric, from 1 of the engine's value(s)
+  Note: an operator's thread time is the engine's, summed over the threads that ran it and the operators under it: a parallel one's exceeds the Execution Time
+Cte  (rows=8802) (actual rows=0, thread time=61.627 ms)
+  CTE Name: revenue
+  Table Index: 0
+  Execution Mode: HYBRID_FANOUT
+  Fanout Mode: DIRECT
+  Consumers: 1
+  Direct Consumers: 1
+  Buffered Consumers: 0
+  Chunk Storage: NONE
+  Order Mode: UNORDERED
+  Materialized Consumers: 1
+  ->  Projection  (rows=8565) (actual rows=10000, thread time=60.818 ms)
+        Projections: 0, total_revenue, __mason_cell_0
+        ->  Projection  (rows=8565) (actual rows=10000, thread time=60.816 ms)
+              Projections: CAST(#0 AS INTEGER), #1
+              ->  Hash Group By  (rows=8565) (actual rows=10000, thread time=60.796 ms)
+                    Groups: #0
+                    Aggregates: sum(#1)
+                    ->  Projection  (rows=1200243) (actual rows=225954, thread time=47.064 ms)
+                          Projections: supplier_no, (CAST(l_extendedprice AS DECIMAL(38,2)) * CAST((1.00 - l_discount) AS DECIMAL(38,2)))
+                          ->  Projection  (rows=1200243) (actual rows=225954, thread time=41.017 ms)
+                                Projections: CAST(#0 AS SMALLINT), #1, #2
+                                ->  Table Scan on public.lineitem  (rows=1200243) (actual rows=225954, thread time=39.297 ms)
+                                      Type: Sequential Scan
+                                      Projections: l_suppkey, l_extendedprice, l_discount
+                                      Filters: ((l_shipdate >= '1996-01-01'::DATE) AND (l_shipdate < '1996-04-01'::DATE))
+  ->  Projection  (rows=8802) (actual rows=1, thread time=0.641 ms)
+        Projections: CAST(#0 AS INTEGER), #1, #2, __internal_decompress_string(#3), #4, #5
+        ->  Order By  (rows=8802) (actual rows=1, thread time=0.637 ms)
+              Order By: s_suppkey ASC
+              ->  Projection  (rows=8802) (actual rows=1, thread time=0.528 ms)
+                    Projections: CAST(#0 AS SMALLINT), #1, #2, __internal_compress_string_uhugeint(#3), #4, #5
+                    ->  Hash Join  (rows=8802) (actual rows=1, thread time=0.523 ms)
+                          Join Type: INNER
+                          Conditions: s_suppkey = supplier_no
+                          ->  Table Scan on public.supplier  (rows=10000) (actual rows=1, thread time=0.069 ms)
+                                Type: Sequential Scan
+                                Projections: s_suppkey, s_name, s_address, s_phone
+                                Dynamic Filters: (s_suppkey = 8449)
+                          ->  Hash Join  (rows=8565) (actual rows=1, thread time=0.332 ms)
+                                Join Type: INNER
+                                Conditions: total_revenue = SUBQUERY
+                                ->  Cte Scan  (rows=8565) (actual rows=10000, thread time=0.038 ms)
+                                      CTE Index: 0
+                                ->  Ungrouped Aggregate  (rows=1) (actual rows=1, thread time=0.032 ms)
+                                      Aggregates: max(#0)
+                                      ->  Projection  (rows=8565) (actual rows=10000, thread time=0.003 ms)
+                                            Projections: total_revenue
+                                            ->  Cte Scan  (rows=8565) (actual rows=10000, thread time=0.001 ms)
+                                                  CTE Index: 0
+                                                  CTE Mode: DIRECT
+                                                  Consumer: 1
+Planning Time: 18.297 ms (Postgres's analysis 8.408, Mason's rewrite 6.178, the engine's planning 3.710)
+Execution Time: 24.343 ms (the engine 24.136, Mason's conversion and exact numerics 0.208)

@@ -1,0 +1,481 @@
+{
+ "bucket_counts": {
+  "v_execution_parquet": 18,
+  "iv_ducklake_catalog": 23,
+  "iii_duckdb_plan": 14,
+  "i_quicksilver": 4,
+  "ii_pgduckdb_deparse": 1
+ },
+ "inclusive": {
+  "iv_ducklake_catalog": 25,
+  "v_execution_parquet": 60,
+  "iii_duckdb_plan": 52,
+  "i_quicksilver": 59,
+  "ii_pgduckdb_deparse": 33,
+  "vi_result_conversion": 16
+ },
+ "leaves": [
+  [
+   "futex_wake   [?]",
+   6
+  ],
+  [
+   "__futex_abstimed_wait_common64   [?]",
+   3
+  ],
+  [
+   "futex_wait   [?]",
+   2
+  ],
+  [
+   "??   [?]",
+   2
+  ],
+  [
+   "tcache_get_n   [?]",
+   2
+  ],
+  [
+   "mbedtls_internal_sha256_process   [libduckdb.so]",
+   1
+  ],
+  [
+   "duckdb::BindContext::CreateColumnReference  [ducklake.duckdb_extension]",
+   1
+  ],
+  [
+   "duckdb::LogicalType::Deserialize  [libduckdb.so]",
+   1
+  ],
+  [
+   "duckdb::TypeConstructorSet::Bind  [libduckdb.so]",
+   1
+  ],
+  [
+   "_int_free   [?]",
+   1
+  ],
+  [
+   "malloc@plt   [libstdc++.so.6]",
+   1
+  ],
+  [
+   "index_getnext_tid   [?]",
+   1
+  ],
+  [
+   "duckdb::Executor::InitializeInternal  [libduckdb.so]",
+   1
+  ],
+  [
+   "duckdb::LogicalType::INTEGER_LITERAL  [libduckdb.so]",
+   1
+  ],
+  [
+   "__GI___lll_lock_wake   [?]",
+   1
+  ],
+  [
+   "duckdb::UserSettingsMap::TryGetSetting  [libduckdb.so]",
+   1
+  ],
+  [
+   "duckdb::CardinalityEstimator::GetInnerSelectivity  [ducklake.duckdb_extension]",
+   1
+  ],
+  [
+   "duckdb::BaseStatistics::ToUnique  [ducklake.duckdb_extension]",
+   1
+  ],
+  [
+   "tcache_put   [?]",
+   1
+  ],
+  [
+   "duckdb::PhysicalResultSink::SinkRetained  [libduckdb.so]",
+   1
+  ],
+  [
+   "arena_for_chunk   [?]",
+   1
+  ],
+  [
+   "duckdb::RestoreConstantArgumentCardinality  [libduckdb.so]",
+   1
+  ],
+  [
+   "void std::vector<std::reference_wrapper<duckdb::PhysicalOperator>, std::allocator<std::reference_wrapper<duckd  [libduckdb.so]",
+   1
+  ],
+  [
+   "duckdb::MakeSchemaAlias  [libduckdb.so]",
+   1
+  ],
+  [
+   "walIndexTryHdr   [sqlite_scanner.duckdb_extension]",
+   1
+  ],
+  [
+   "__strlen_evex   [?]",
+   1
+  ],
+  [
+   "duckdb::MatcherFirstSet::MightMatch  [ducklake.duckdb_extension]",
+   1
+  ],
+  [
+   "duckdb::ExtensionManager::GetExtensionInfo  [ducklake.duckdb_extension]",
+   1
+  ],
+  [
+   "lll_mutex_unlock_optimized   [?]",
+   1
+  ],
+  [
+   "__lseek64   [?]",
+   1
+  ],
+  [
+   "__memcpy_avx512_unaligned_erms   [?]",
+   1
+  ],
+  [
+   "duckdb::Binding::GetAlias  [ducklake.duckdb_extension]",
+   1
+  ],
+  [
+   "std::_Hashtable<duckdb::Identifier, std::pair<duckdb::Identifier const, duckdb::ExtensionOption>, std::allocat  [libduckdb.so]",
+   1
+  ],
+  [
+   "sqlite3FindTable   [sqlite_scanner.duckdb_extension]",
+   1
+  ],
+  [
+   "duckdb::ConstantExpression::ConstantExpression  [libduckdb.so]",
+   1
+  ],
+  [
+   "sqlite3Select   [sqlite_scanner.duckdb_extension]",
+   1
+  ],
+  [
+   "void std::vector<duckdb::MatcherToken, std::allocator<duckdb::MatcherToken> >::_M_realloc_insert<std::__cxx11:  [libduckdb.so]",
+   1
+  ],
+  [
+   "duckdb::MatcherResult duckdb::MatchState::AllocateParseResult<duckdb::KeywordParseResult, std::__cxx11::basic_  [libduckdb.so]",
+   1
+  ],
+  [
+   "std::pair<std::__detail::_Node_iterator<duckdb::TableIndex, true, true>, bool> std::_Hashtable<duckdb::TableIn  [ducklake.duckdb_extension]",
+   1
+  ],
+  [
+   "llvm::xxh3_64bits  [libLLVM.so.19.1]",
+   1
+  ]
+ ],
+ "per_sample": [
+  {
+   "file": "s_00.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 47
+  },
+  {
+   "file": "s_01.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 88
+  },
+  {
+   "file": "s_02.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 53
+  },
+  {
+   "file": "s_03.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 61
+  },
+  {
+   "file": "s_04.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 89
+  },
+  {
+   "file": "s_05.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 30
+  },
+  {
+   "file": "s_06.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 34
+  },
+  {
+   "file": "s_07.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 35
+  },
+  {
+   "file": "s_08.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 29
+  },
+  {
+   "file": "s_09.txt",
+   "innermost_bucket": "i_quicksilver",
+   "depth": 21
+  },
+  {
+   "file": "s_10.txt",
+   "innermost_bucket": "i_quicksilver",
+   "depth": 20
+  },
+  {
+   "file": "s_11.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 24
+  },
+  {
+   "file": "s_12.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 24
+  },
+  {
+   "file": "s_13.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 58
+  },
+  {
+   "file": "s_14.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 90
+  },
+  {
+   "file": "s_15.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 35
+  },
+  {
+   "file": "s_16.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 92
+  },
+  {
+   "file": "s_17.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 55
+  },
+  {
+   "file": "s_18.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 31
+  },
+  {
+   "file": "s_19.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 33
+  },
+  {
+   "file": "s_20.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 51
+  },
+  {
+   "file": "s_21.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 53
+  },
+  {
+   "file": "s_22.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 30
+  },
+  {
+   "file": "s_23.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 35
+  },
+  {
+   "file": "s_24.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 50
+  },
+  {
+   "file": "s_25.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 107
+  },
+  {
+   "file": "s_26.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 109
+  },
+  {
+   "file": "s_27.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 80
+  },
+  {
+   "file": "s_28.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 60
+  },
+  {
+   "file": "s_29.txt",
+   "innermost_bucket": "i_quicksilver",
+   "depth": 20
+  },
+  {
+   "file": "s_30.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 93
+  },
+  {
+   "file": "s_31.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 111
+  },
+  {
+   "file": "s_32.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 30
+  },
+  {
+   "file": "s_33.txt",
+   "innermost_bucket": "ii_pgduckdb_deparse",
+   "depth": 27
+  },
+  {
+   "file": "s_34.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 88
+  },
+  {
+   "file": "s_35.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 28
+  },
+  {
+   "file": "s_36.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 109
+  },
+  {
+   "file": "s_37.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 32
+  },
+  {
+   "file": "s_38.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 36
+  },
+  {
+   "file": "s_39.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 108
+  },
+  {
+   "file": "s_40.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 79
+  },
+  {
+   "file": "s_41.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 82
+  },
+  {
+   "file": "s_42.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 35
+  },
+  {
+   "file": "s_43.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 85
+  },
+  {
+   "file": "s_44.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 19
+  },
+  {
+   "file": "s_45.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 30
+  },
+  {
+   "file": "s_46.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 37
+  },
+  {
+   "file": "s_47.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 88
+  },
+  {
+   "file": "s_48.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 81
+  },
+  {
+   "file": "s_49.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 82
+  },
+  {
+   "file": "s_50.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 86
+  },
+  {
+   "file": "s_51.txt",
+   "innermost_bucket": "i_quicksilver",
+   "depth": 21
+  },
+  {
+   "file": "s_52.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 50
+  },
+  {
+   "file": "s_53.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 98
+  },
+  {
+   "file": "s_54.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 85
+  },
+  {
+   "file": "s_55.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 54
+  },
+  {
+   "file": "s_56.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 33
+  },
+  {
+   "file": "s_57.txt",
+   "innermost_bucket": "v_execution_parquet",
+   "depth": 30
+  },
+  {
+   "file": "s_58.txt",
+   "innermost_bucket": "iii_duckdb_plan",
+   "depth": 56
+  },
+  {
+   "file": "s_59.txt",
+   "innermost_bucket": "iv_ducklake_catalog",
+   "depth": 100
+  }
+ ]
+}

@@ -1,0 +1,24 @@
+q    min_ms  med_ms  rows   ref     result     class
+
+q01     67.3    73.0      4  heap    EQUAL      
+q02     35.8    39.4      0  heap    DIFFERENT  row count 0 vs 100
+q03     26.3    30.2      0  heap    DIFFERENT  row count 0 vs 10
+q04     51.5    62.4      5  heap    EQUAL      
+q05     34.9    36.9      0  heap    DIFFERENT  row count 0 vs 5
+q06     39.4    48.5      1  heap    EQUAL      
+q07     36.9    39.6      0  heap    DIFFERENT  row count 0 vs 4
+q08     43.3    45.4      0  heap    DIFFERENT  row count 0 vs 2
+q09    149.4   153.9    175  heap    DIFFERENT  numeric scale only (same value at 2 dp)
+q10    116.8   122.0     20  heap    EQUAL      
+q11     19.0    19.9      0  heap    DIFFERENT  row count 0 vs 1048
+q12     60.2    63.7      0  heap    DIFFERENT  row count 0 vs 2
+q13    127.4   131.4     42  heap    EQUAL      
+q14     46.2    51.1      1  heap    EQUAL      
+q15     48.7    52.3      1  heap    EQUAL      
+q16     53.7    59.3  19086  heap    DIFFERENT  row count 19086 vs 18314
+q17     24.1    25.2      1  Mason   DIFFERENT  other text / NULL
+q18     96.0   109.9     57  heap    EQUAL      
+q19     48.1    54.8      1  heap    DIFFERENT  other text / NULL
+q20     74.3    84.5      0  Mason   DIFFERENT  row count 0 vs 186
+q21     67.7    74.4      0  heap    DIFFERENT  row count 0 vs 100
+q22     47.2    52.8      7  heap    EQUAL      

@@ -1,0 +1,142 @@
+{
+    "io": {
+        "total_bytes_read": 3379616,
+        "total_bytes_written": 0,
+        "total_read_operations": 9,
+        "total_read_time": 0.000512,
+        "total_write_operations": 0,
+        "total_write_time": 0.0
+    },
+    "operator": [
+        {
+            "extra_info": {},
+            "intermediate_rows": 0,
+            "intermediate_size_bytes": 0,
+            "name": "RESULT_COLLECTOR",
+            "timing": 0.000011045,
+            "type": "RESULT_COLLECTOR",
+            "children": [
+                {
+                    "extra_info": {
+                        "Aggregates": [
+                            "count_star()",
+                            "sum(#0)"
+                        ],
+                        "Estimated Cardinality": "1"
+                    },
+                    "intermediate_rows": 1,
+                    "intermediate_size_bytes": 24,
+                    "name": "UNGROUPED_AGGREGATE",
+                    "timing": 0.000516972,
+                    "type": "UNGROUPED_AGGREGATE",
+                    "children": [
+                        {
+                            "extra_info": {
+                                "Projections": "amount",
+                                "Estimated Cardinality": "2000000"
+                            },
+                            "intermediate_rows": 410959,
+                            "intermediate_size_bytes": 3287672,
+                            "name": "PROJECTION",
+                            "timing": 0.000025296000000000003,
+                            "type": "PROJECTION",
+                            "children": [
+                                {
+                                    "extra_info": {
+                                        "Table": "lake.public.orders",
+                                        "Projections": "amount",
+                                        "Filters": "((created_at >= '2025-06-01 00:00:00+00'::TIMESTAMP WITH TIME ZONE) AND (created_at < '2025-07-01 00:00:00+00'::TIMESTAMP WITH TIME ZONE))",
+                                        "Estimated Cardinality": "2000000",
+                                        "Total Files Read": "1",
+                                        "Filename(s)": "/var/lib/postgresql/prof/mirror/_ducklake/data/public/orders/base-000001-0.parquet"
+                                    },
+                                    "intermediate_rows": 410959,
+                                    "intermediate_size_bytes": 3287672,
+                                    "name": "DUCKLAKE_SCAN",
+                                    "row_groups_scanned": 0,
+                                    "rows_scanned": 410959,
+                                    "timing": 0.0188707,
+                                    "total_row_groups_to_scan": 0,
+                                    "type": "TABLE_SCAN"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "optimizer": {
+        "aggregate_function_rewriter": 0.000036742,
+        "aggregate_reuse": 0.000001886,
+        "build_side_probe_side": 0.000001653,
+        "column_lifetime": 0.000002239,
+        "common_aggregate": 0.000001401,
+        "common_subexpressions": 0.000001747,
+        "common_subplan": 0.00001061,
+        "cte_filter_pusher": 7.4e-7,
+        "cte_inlining": 6.31e-7,
+        "deliminator": 0.000001502,
+        "duplicate_groups": 0.00000137,
+        "empty_result_pullup": 5.15e-7,
+        "expression_rewriter": 0.000047092,
+        "filter_pullup": 0.000001392,
+        "filter_pushdown": 0.000059514,
+        "grouping_sets": 7.11e-7,
+        "in_clause": 6.42e-7,
+        "join_elimination": 0.000001727,
+        "join_filter_pushdown": 9.11e-7,
+        "join_order": 0.000054253,
+        "late_materialization": 0.000001027,
+        "limit_pushdown": 5.03e-7,
+        "outer_join_simplification": 0.000003632,
+        "partial_aggregate_pushdown": 0.000001747,
+        "partitioned_execution": 4.17e-7,
+        "projection_placement": 0.000002486,
+        "projection_pullup": 0.000002007,
+        "redundant_order_keys": 0.00000148,
+        "regex_range": 8.52e-7,
+        "reorder_filter": 5.96e-7,
+        "row_group_pruner": 3.3e-7,
+        "row_number_rewriter": 5.86e-7,
+        "sampling_pushdown": 3.41e-7,
+        "scalar_fn_pushdown": 9.74e-7,
+        "self_join_aggregate": 0.00000162,
+        "statistics_propagation": 0.000024496,
+        "top_n": 4.29e-7,
+        "top_n_window_elimination": 0.000002811,
+        "total_time": 0.000353892,
+        "type_pushdown": 0.000002145,
+        "unnest_rewriter": 0.000001045,
+        "unused_columns": 0.000012886,
+        "window_self_join": 7.21e-7
+    },
+    "physical_planner": {
+        "column_binding": 0.000002274,
+        "create_plan": 0.0000104,
+        "resolve_types": 1.87e-7,
+        "total_time": 0.000016503
+    },
+    "planner": {
+        "binding_time": 0.00229916,
+        "total_time": 0.002356725
+    },
+    "query": {
+        "cpu_time": 0.019424013,
+        "sql": "SELECT count(*) AS count, sum(amount) AS sum FROM lake.\"public\".\"orders\" WHERE created_at >= TIMESTAMPTZ '2025-06-01 00:00:00+00' AND created_at < TIMESTAMPTZ '2025-07-01 00:00:00+00'",
+        "total_intermediate_rows": 821919,
+        "total_intermediate_size_bytes": 6575368,
+        "total_row_groups_scanned": 0,
+        "total_row_groups_to_scan": 0,
+        "total_rows_scanned": 410959,
+        "total_time": 0.014187985
+    },
+    "system": {
+        "blocked_thread_time": 0.000475,
+        "peak_buffer_memory": 5341353,
+        "peak_streaming_buffer_size": 24,
+        "peak_temp_dir_size": 0,
+        "total_bytes_spilled": 0,
+        "total_memory_allocated": 0
+    }
+}

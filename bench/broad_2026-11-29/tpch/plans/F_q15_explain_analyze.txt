@@ -1,0 +1,62 @@
+Nested Loop  (cost=164615.98..165147.37 rows=50 width=103) (actual time=374.136..380.771 rows=1 loops=1)
+  Output: supplier.s_suppkey, supplier.s_name, supplier.s_address, supplier.s_phone, revenue.total_revenue
+  Inner Unique: true
+  CTE revenue
+    ->  Finalize GroupAggregate  (cost=161787.85..164391.13 rows=9980 width=36) (actual time=351.063..375.290 rows=10000 loops=1)
+          Output: lineitem.l_suppkey, sum((lineitem.l_extendedprice * ('1'::numeric - lineitem.l_discount)))
+          Group Key: lineitem.l_suppkey
+          ->  Gather Merge  (cost=161787.85..164116.68 rows=19960 width=36) (actual time=351.006..363.445 rows=29987 loops=1)
+                Output: lineitem.l_suppkey, (PARTIAL sum((lineitem.l_extendedprice * ('1'::numeric - lineitem.l_discount))))
+                Workers Planned: 2
+                Workers Launched: 2
+                ->  Sort  (cost=160787.83..160812.78 rows=9980 width=36) (actual time=335.024..336.636 rows=9996 loops=3)
+                      Output: lineitem.l_suppkey, (PARTIAL sum((lineitem.l_extendedprice * ('1'::numeric - lineitem.l_discount))))
+                      Sort Key: lineitem.l_suppkey
+                      Sort Method: quicksort  Memory: 1244kB
+                      Worker 0:  actual time=327.961..329.640 rows=9993 loops=1
+                        Sort Method: quicksort  Memory: 1243kB
+                        JIT:
+                          Functions: 8
+                          Options: Inlining false, Optimization false, Expressions true, Deforming true
+                          Timing: Generation 0.492 ms (Deform 0.210 ms), Inlining 0.000 ms, Optimization 0.347 ms, Emission 5.817 ms, Total 6.657 ms
+                      Worker 1:  actual time=326.314..328.089 rows=9998 loops=1
+                        Sort Method: quicksort  Memory: 1244kB
+                        JIT:
+                          Functions: 8
+                          Options: Inlining false, Optimization false, Expressions true, Deforming true
+                          Timing: Generation 0.470 ms (Deform 0.204 ms), Inlining 0.000 ms, Optimization 0.365 ms, Emission 4.921 ms, Total 5.756 ms
+                      ->  Partial HashAggregate  (cost=160000.17..160124.92 rows=9980 width=36) (actual time=326.731..332.543 rows=9996 loops=3)
+                            Output: lineitem.l_suppkey, PARTIAL sum((lineitem.l_extendedprice * ('1'::numeric - lineitem.l_discount)))
+                            Group Key: lineitem.l_suppkey
+                            Batches: 1  Memory Usage: 4241kB
+                            Worker 0:  actual time=319.502..325.289 rows=9993 loops=1
+                              Batches: 1  Memory Usage: 4241kB
+                            Worker 1:  actual time=319.646..324.205 rows=9998 loops=1
+                              Batches: 1  Memory Usage: 4241kB
+                            ->  Parallel Seq Scan on public.lineitem  (cost=0.00..159042.91 rows=95726 width=16) (actual time=7.172..260.414 rows=75318 loops=3)
+                                  Output: lineitem.l_orderkey, lineitem.l_partkey, lineitem.l_suppkey, lineitem.l_linenumber, lineitem.l_quantity, lineitem.l_extendedprice, lineitem.l_discount, lineitem.l_tax, lineitem.l_returnflag, lineitem.l_linestatus, lineitem.l_shipdate, lineitem.l_commitdate, lineitem.l_receiptdate, lineitem.l_shipinstruct, lineitem.l_shipmode, lineitem.l_comment, lineitem.l_key
+                                  Filter: ((lineitem.l_shipdate >= '1996-01-01'::date) AND (lineitem.l_shipdate < '1996-04-01'::date))
+                                  Rows Removed by Filter: 1925087
+                                  Worker 0:  actual time=6.182..256.917 rows=68732 loops=1
+                                  Worker 1:  actual time=5.417..257.294 rows=83603 loops=1
+  InitPlan 2
+    ->  Aggregate  (cost=224.55..224.56 rows=1 width=32) (actual time=21.495..21.496 rows=1 loops=1)
+          Output: max(revenue_1.total_revenue)
+          ->  CTE Scan on revenue revenue_1  (cost=0.00..199.60 rows=9980 width=32) (actual time=0.001..20.012 rows=10000 loops=1)
+                Output: revenue_1.supplier_no, revenue_1.total_revenue
+  ->  CTE Scan on revenue  (cost=0.00..224.55 rows=50 width=36) (actual time=374.071..374.360 rows=1 loops=1)
+        Output: revenue.supplier_no, revenue.total_revenue
+        Filter: (revenue.total_revenue = (InitPlan 2).col1)
+        Rows Removed by Filter: 9999
+  ->  Index Scan using supplier_pkey on public.supplier  (cost=0.29..6.14 rows=1 width=71) (actual time=0.035..0.035 rows=1 loops=1)
+        Output: supplier.s_suppkey, supplier.s_name, supplier.s_address, supplier.s_nationkey, supplier.s_phone, supplier.s_acctbal, supplier.s_comment
+        Index Cond: (supplier.s_suppkey = revenue.supplier_no)
+Query Identifier: -6777136814063501943
+Planning Time: 0.585 ms
+JIT:
+  Functions: 38
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+  Timing: Generation 2.139 ms (Deform 0.943 ms), Inlining 0.000 ms, Optimization 1.243 ms, Emission 20.197 ms, Total 23.579 ms
+Execution Time: 382.440 ms
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: feature cte and 3 more

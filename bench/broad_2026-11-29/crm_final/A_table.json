@@ -1,0 +1,457 @@
+{
+ "caught_up": [
+  {
+   "event": "caught_up",
+   "caught_up_s": 0.8,
+   "counts": {
+    "crm.users": [
+     200,
+     200
+    ],
+    "crm.accounts": [
+     200000,
+     200000
+    ],
+    "crm.contacts": [
+     893889,
+     893889
+    ],
+    "crm.opportunities": [
+     300000,
+     300000
+    ],
+    "crm.activities": [
+     4337177,
+     4337177
+    ],
+    "crm.opportunity_stage_history": [
+     1601508,
+     1601508
+    ],
+    "crm.tags": [
+     4497,
+     4497
+    ],
+    "crm.account_tags": [
+     382883,
+     382883
+    ]
+   },
+   "compaction_backlog": 25,
+   "lag_bytes": 0
+  }
+ ],
+ "rows": [
+  {
+   "stmt": "d1",
+   "heap": {
+    "min": 55.6,
+    "median": 58.4,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 25
+   },
+   "auto": {
+    "min": 26.9,
+    "median": 28.8,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | 89227 rows from mirrored tables, over 50000"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 25
+   },
+   "mirror": {
+    "min": 26.1,
+    "median": 28.8,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | quicksilver.route = mirror"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 25
+   }
+  },
+  {
+   "stmt": "d2.1",
+   "heap": {
+    "min": 186.9,
+    "median": 194.9,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 25
+   },
+   "auto": {
+    "min": 69.5,
+    "median": 77.1,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | 225961 rows from mirrored tables, over 50000"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 25
+   },
+   "mirror": {
+    "min": 73.9,
+    "median": 79.2,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | quicksilver.route = mirror"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 25
+   }
+  },
+  {
+   "stmt": "d2.2",
+   "heap": {
+    "min": 50.5,
+    "median": 53.7,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 32
+   },
+   "auto": {
+    "min": 19.8,
+    "median": 23.3,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | cost 27259, over 10000"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 32
+   },
+   "mirror": {
+    "min": 21.2,
+    "median": 22.9,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | quicksilver.route = mirror"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 32
+   }
+  },
+  {
+   "stmt": "d3",
+   "heap": {
+    "min": 737.2,
+    "median": 796.5,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 130
+   },
+   "auto": {
+    "min": 136.0,
+    "median": 143.4,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | 643898 rows from mirrored tables, over 50000"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 130
+   },
+   "mirror": {
+    "min": 120.7,
+    "median": 133.2,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | quicksilver.route = mirror"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 130
+   }
+  },
+  {
+   "stmt": "d4",
+   "heap": {
+    "min": 1005.8,
+    "median": 1047.0,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 40
+   },
+   "auto": {
+    "min": 850.6,
+    "median": 890.2,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | feature CoalesceExpr merging numeric of different scales (PostgreSQL keeps each value's scale, the mirror one per column) and 2 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 40
+   },
+   "mirror": {
+    "min": 851.9,
+    "median": 881.3,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | feature CoalesceExpr merging numeric of different scales (PostgreSQL keeps each value's scale, the mirror one per column) and 2 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": [
+     "Quicksilver: heap (construct not on the allowlist)",
+     "Quicksilver Detail: feature CoalesceExpr merging numeric of different scales (PostgreSQL keeps each value's scale, the mirror one per column) and 2 more"
+    ],
+    "nrows": 40
+   }
+  },
+  {
+   "stmt": "d5",
+   "heap": {
+    "min": 774.4,
+    "median": 819.8,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 50
+   },
+   "auto": {
+    "min": 126.5,
+    "median": 131.8,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | 733750 rows from mirrored tables, over 50000"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 50
+   },
+   "mirror": {
+    "min": 125.0,
+    "median": 131.3,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | quicksilver.route = mirror"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 50
+   }
+  },
+  {
+   "stmt": "d6",
+   "heap": {
+    "min": 109.5,
+    "median": 111.5,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 60
+   },
+   "auto": {
+    "min": 107.3,
+    "median": 109.0,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | aggregate pg_catalog.avg(integer)"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 60
+   },
+   "mirror": {
+    "min": 109.2,
+    "median": 110.7,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | aggregate pg_catalog.avg(integer)"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": [
+     "Quicksilver: heap (construct not on the allowlist)",
+     "Quicksilver Detail: aggregate pg_catalog.avg(integer)"
+    ],
+    "nrows": 60
+   }
+  },
+  {
+   "stmt": "d7",
+   "heap": {
+    "min": 2648.9,
+    "median": 2772.8,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 42
+   },
+   "auto": {
+    "min": 92.3,
+    "median": 101.8,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | 1605357 rows from mirrored tables, over 50000"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 42
+   },
+   "mirror": {
+    "min": 88.8,
+    "median": 97.2,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | quicksilver.route = mirror"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 42
+   }
+  },
+  {
+   "stmt": "d8",
+   "heap": {
+    "min": 134.6,
+    "median": 147.3,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 10
+   },
+   "auto": {
+    "min": 39.7,
+    "median": 47.5,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | 371547 rows from mirrored tables, over 50000"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 10
+   },
+   "mirror": {
+    "min": 31.0,
+    "median": 35.7,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | quicksilver.route = mirror"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 10
+   }
+  }
+ ]
+}

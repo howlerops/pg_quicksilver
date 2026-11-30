@@ -1,0 +1,13 @@
+{
+ "prefix": "/var/lib/postgresql/crm/load/p2b",
+ "log_span_s": 120.0,
+ "tps_from_log": 2054.6,
+ "tx_logged": 246555,
+ "avg_ms": 9.022,
+ "p50_ms": 2.151,
+ "p95_ms": 20.276,
+ "p99_ms": 166.817,
+ "max_ms": 610.815,
+ "sched_lag_avg_ms": 6.013,
+ "sched_lag_p99_ms": 156.783
+}

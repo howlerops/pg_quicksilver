@@ -1,0 +1,40 @@
+{
+  "running": true,
+  "pid": 8172,
+  "postgres": {
+    "url": "postgresql://127.0.0.1:8310/app",
+    "host": "127.0.0.1",
+    "port": 8310,
+    "database": "app"
+  },
+  "next": [
+    {
+      "command": "mason ui",
+      "what": "the status, tables, users and statements, in your browser"
+    },
+    {
+      "command": "mason tables",
+      "what": "the database's tables, and what you can add"
+    },
+    {
+      "command": "mason add <table>",
+      "what": "sync a table into Mason"
+    },
+    {
+      "command": "mason user add <name>",
+      "what": "a user for a BI tool or your app: its password and URL, printed once"
+    },
+    {
+      "command": "mason status",
+      "what": "what Mason is doing"
+    },
+    {
+      "command": "mason logs",
+      "what": "its log: every sync, poll and statement"
+    },
+    {
+      "command": "mason stop",
+      "what": "stop Mason; the next mason start resumes where it stopped"
+    }
+  ]
+}

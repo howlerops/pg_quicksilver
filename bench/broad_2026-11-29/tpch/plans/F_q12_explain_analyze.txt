@@ -1,0 +1,57 @@
+Finalize GroupAggregate  (cost=220006.11..220251.99 rows=7 width=27) (actual time=597.342..606.983 rows=2 loops=1)
+  Output: lineitem.l_shipmode, sum(CASE WHEN ((orders.o_orderpriority = '1-URGENT'::bpchar) OR (orders.o_orderpriority = '2-HIGH'::bpchar)) THEN 1 ELSE 0 END), sum(CASE WHEN ((orders.o_orderpriority <> '1-URGENT'::bpchar) AND (orders.o_orderpriority <> '2-HIGH'::bpchar)) THEN 1 ELSE 0 END)
+  Group Key: lineitem.l_shipmode
+  ->  Gather Merge  (cost=220006.11..220251.82 rows=14 width=27) (actual time=596.139..606.936 rows=6 loops=1)
+        Output: lineitem.l_shipmode, (PARTIAL sum(CASE WHEN ((orders.o_orderpriority = '1-URGENT'::bpchar) OR (orders.o_orderpriority = '2-HIGH'::bpchar)) THEN 1 ELSE 0 END)), (PARTIAL sum(CASE WHEN ((orders.o_orderpriority <> '1-URGENT'::bpchar) AND (orders.o_orderpriority <> '2-HIGH'::bpchar)) THEN 1 ELSE 0 END))
+        Workers Planned: 2
+        Workers Launched: 2
+        ->  Partial GroupAggregate  (cost=219006.09..219250.18 rows=7 width=27) (actual time=574.840..575.775 rows=2 loops=3)
+              Output: lineitem.l_shipmode, PARTIAL sum(CASE WHEN ((orders.o_orderpriority = '1-URGENT'::bpchar) OR (orders.o_orderpriority = '2-HIGH'::bpchar)) THEN 1 ELSE 0 END), PARTIAL sum(CASE WHEN ((orders.o_orderpriority <> '1-URGENT'::bpchar) AND (orders.o_orderpriority <> '2-HIGH'::bpchar)) THEN 1 ELSE 0 END)
+              Group Key: lineitem.l_shipmode
+              Worker 0:  actual time=564.846..565.742 rows=2 loops=1
+                JIT:
+                  Functions: 18
+                  Options: Inlining false, Optimization false, Expressions true, Deforming true
+                  Timing: Generation 1.245 ms (Deform 0.537 ms), Inlining 0.000 ms, Optimization 0.875 ms, Emission 12.484 ms, Total 14.605 ms
+              Worker 1:  actual time=564.559..565.306 rows=2 loops=1
+                JIT:
+                  Functions: 18
+                  Options: Inlining false, Optimization false, Expressions true, Deforming true
+                  Timing: Generation 1.238 ms (Deform 0.507 ms), Inlining 0.000 ms, Optimization 0.897 ms, Emission 12.137 ms, Total 14.272 ms
+              ->  Sort  (cost=219006.09..219036.59 rows=12201 width=27) (actual time=573.903..574.323 rows=10329 loops=3)
+                    Output: lineitem.l_shipmode, orders.o_orderpriority
+                    Sort Key: lineitem.l_shipmode
+                    Sort Method: quicksort  Memory: 971kB
+                    Worker 0:  actual time=563.906..564.330 rows=10242 loops=1
+                      Sort Method: quicksort  Memory: 865kB
+                    Worker 1:  actual time=563.810..564.141 rows=8228 loops=1
+                      Sort Method: quicksort  Memory: 770kB
+                    ->  Parallel Hash Join  (cost=177941.87..218177.96 rows=12201 width=27) (actual time=441.845..570.636 rows=10329 loops=3)
+                          Output: lineitem.l_shipmode, orders.o_orderpriority
+                          Hash Cond: (orders.o_orderkey = lineitem.l_orderkey)
+                          Worker 0:  actual time=431.732..560.635 rows=10242 loops=1
+                          Worker 1:  actual time=431.829..560.787 rows=8228 loops=1
+                          ->  Parallel Seq Scan on public.orders  (cost=0.00..33154.00 rows=625000 width=24) (actual time=0.012..54.587 rows=500000 loops=3)
+                                Output: orders.o_orderkey, orders.o_custkey, orders.o_orderstatus, orders.o_totalprice, orders.o_orderdate, orders.o_orderpriority, orders.o_clerk, orders.o_shippriority, orders.o_comment
+                                Worker 0:  actual time=0.014..55.713 rows=492310 loops=1
+                                Worker 1:  actual time=0.010..56.982 rows=403284 loops=1
+                          ->  Parallel Hash  (cost=177789.36..177789.36 rows=12201 width=19) (actual time=441.475..441.476 rows=10329 loops=3)
+                                Output: lineitem.l_shipmode, lineitem.l_orderkey
+                                Buckets: 32768  Batches: 1  Memory Usage: 1984kB
+                                Worker 0:  actual time=431.500..431.500 rows=9895 loops=1
+                                Worker 1:  actual time=431.484..431.485 rows=10033 loops=1
+                                ->  Parallel Seq Scan on public.lineitem  (cost=0.00..177789.36 rows=12201 width=19) (actual time=14.080..435.996 rows=10329 loops=3)
+                                      Output: lineitem.l_shipmode, lineitem.l_orderkey
+                                      Filter: ((lineitem.l_shipmode = ANY ('{MAIL,SHIP}'::bpchar[])) AND (lineitem.l_commitdate < lineitem.l_receiptdate) AND (lineitem.l_shipdate < lineitem.l_commitdate) AND (lineitem.l_receiptdate >= '1994-01-01'::date) AND (lineitem.l_receiptdate < '1995-01-01'::date))
+                                      Rows Removed by Filter: 1990076
+                                      Worker 0:  actual time=13.370..426.037 rows=9895 loops=1
+                                      Worker 1:  actual time=13.052..426.148 rows=10033 loops=1
+Query Identifier: 7642418602263029519
+Planning Time: 0.410 ms
+JIT:
+  Functions: 57
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+  Timing: Generation 3.530 ms (Deform 1.504 ms), Inlining 0.000 ms, Optimization 2.565 ms, Emission 39.702 ms, Total 45.796 ms
+Execution Time: 608.149 ms
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: operator pg_catalog.=(character,character) and 3 more

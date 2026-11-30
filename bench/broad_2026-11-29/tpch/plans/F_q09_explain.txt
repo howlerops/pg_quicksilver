@@ -1,0 +1,33 @@
+Finalize GroupAggregate  (cost=185025.44..185038.00 rows=94 width=90)
+  Group Key: nation.n_name, (EXTRACT(year FROM orders.o_orderdate))
+  ->  Gather Merge  (cost=185025.44..185035.81 rows=78 width=90)
+        Workers Planned: 2
+        ->  Partial GroupAggregate  (cost=184025.42..184026.78 rows=39 width=90)
+              Group Key: nation.n_name, (EXTRACT(year FROM orders.o_orderdate))
+              ->  Sort  (cost=184025.42..184025.52 rows=39 width=81)
+                    Sort Key: nation.n_name, (EXTRACT(year FROM orders.o_orderdate)) DESC
+                    ->  Hash Join  (cost=159835.59..184024.39 rows=39 width=81)
+                          Hash Cond: (supplier.s_nationkey = nation.n_nationkey)
+                          ->  Nested Loop  (cost=159834.02..184022.60 rows=39 width=31)
+                                ->  Nested Loop  (cost=159833.60..184004.44 rows=39 width=35)
+                                      ->  Parallel Hash Join  (cost=159833.31..183992.64 rows=39 width=39)
+                                            Hash Cond: ((partsupp.ps_suppkey = lineitem.l_suppkey) AND (partsupp.ps_partkey = lineitem.l_partkey))
+                                            ->  Parallel Seq Scan on partsupp  (cost=0.00..21663.53 rows=332752 width=14)
+                                            ->  Parallel Hash  (cost=158318.42..158318.42 rows=100993 width=37)
+                                                  ->  Parallel Hash Join  (cost=5211.75..158318.42 rows=100993 width=37)
+                                                        Hash Cond: (lineitem.l_partkey = part.p_partkey)
+                                                        ->  Parallel Seq Scan on lineitem  (cost=0.00..146545.27 rows=2499527 width=33)
+                                                        ->  Parallel Hash  (cost=5169.67..5169.67 rows=3367 width=4)
+                                                              ->  Parallel Seq Scan on part  (cost=0.00..5169.67 rows=3367 width=4)
+                                                                    Filter: ((p_name)::text ~~ '%green%'::text)
+                                      ->  Index Scan using supplier_pkey on supplier  (cost=0.29..0.30 rows=1 width=8)
+                                            Index Cond: (s_suppkey = lineitem.l_suppkey)
+                                ->  Index Scan using orders_pkey on orders  (cost=0.43..0.47 rows=1 width=12)
+                                      Index Cond: (o_orderkey = lineitem.l_orderkey)
+                          ->  Hash  (cost=1.25..1.25 rows=25 width=30)
+                                ->  Seq Scan on nation  (cost=0.00..1.25 rows=25 width=30)
+JIT:
+  Functions: 49
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: operator pg_catalog.=(character,character) and 6 more

@@ -1,0 +1,17 @@
+Finalize Aggregate  (cost=205328.93..205328.94 rows=1 width=32)
+  ->  Gather  (cost=205328.71..205328.92 rows=2 width=32)
+        Workers Planned: 2
+        ->  Partial Aggregate  (cost=204328.71..204328.72 rows=1 width=32)
+              ->  Parallel Hash Join  (cost=7672.23..204328.35 rows=47 width=12)
+                    Hash Cond: (lineitem.l_partkey = part.p_partkey)
+                    Join Filter: (((part.p_brand = 'Brand#12'::bpchar) AND (part.p_container = ANY ('{"SM CASE","SM BOX","SM PACK","SM PKG"}'::bpchar[])) AND (lineitem.l_quantity >= '1'::numeric) AND (lineitem.l_quantity <= '11'::numeric) AND (part.p_size <= 5)) OR ((part.p_brand = 'Brand#23'::bpchar) AND (part.p_container = ANY ('{"MED BAG","MED BOX","MED PKG","MED PACK"}'::bpchar[])) AND (lineitem.l_quantity >= '10'::numeric) AND (lineitem.l_quantity <= '20'::numeric) AND (part.p_size <= 10)) OR ((part.p_brand = 'Brand#34'::bpchar) AND (part.p_container = ANY ('{"LG CASE","LG BOX","LG PACK","LG PKG"}'::bpchar[])) AND (lineitem.l_quantity >= '20'::numeric) AND (lineitem.l_quantity <= '30'::numeric) AND (part.p_size <= 15)))
+                    ->  Parallel Seq Scan on lineitem  (cost=0.00..196535.81 rows=45833 width=21)
+                          Filter: ((l_shipmode = ANY ('{AIR,"AIR REG"}'::bpchar[])) AND (l_shipinstruct = 'DELIVER IN PERSON'::bpchar) AND (((l_quantity >= '1'::numeric) AND (l_quantity <= '11'::numeric)) OR ((l_quantity >= '10'::numeric) AND (l_quantity <= '20'::numeric)) OR ((l_quantity >= '20'::numeric) AND (l_quantity <= '30'::numeric))))
+                    ->  Parallel Hash  (cost=7669.67..7669.67 rows=205 width=30)
+                          ->  Parallel Seq Scan on part  (cost=0.00..7669.67 rows=205 width=30)
+                                Filter: ((p_size >= 1) AND (((p_brand = 'Brand#12'::bpchar) AND (p_container = ANY ('{"SM CASE","SM BOX","SM PACK","SM PKG"}'::bpchar[])) AND (p_size <= 5)) OR ((p_brand = 'Brand#23'::bpchar) AND (p_container = ANY ('{"MED BAG","MED BOX","MED PKG","MED PACK"}'::bpchar[])) AND (p_size <= 10)) OR ((p_brand = 'Brand#34'::bpchar) AND (p_container = ANY ('{"LG CASE","LG BOX","LG PACK","LG PKG"}'::bpchar[])) AND (p_size <= 15))))
+JIT:
+  Functions: 21
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: function pg_catalog."numeric"(integer) (exact only as the operand of a comparison) and 3 more

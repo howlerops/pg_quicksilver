@@ -1,0 +1,42 @@
+Mason: answered from the synced tables
+  public.orders (about 1,500,000 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  public.lineitem (about 6,001,215 rows; kept current by logical replication (slot mason_dev_mason_app), replicated, at 0/D3656ED8, last synced 1 s ago (2026-11-29 18:07:28 UTC), no change applied this run)
+  Sent to the engine: SELECT l_shipmode AS l_shipmode, sum(CASE WHEN rtrim(o_orderpriority) = rtrim('1-URGENT') OR rtrim(o_orderpriority) = rtrim('2-HIGH') THEN 1 ELSE 0 END) AS high_line_count, sum(CASE WHEN rtrim(o_orderpriority) <> rtrim('1-URGENT') AND rtrim(o_orderpriority) <> rtrim('2-HIGH') THEN 1 ELSE 0 END) AS low_line_count FROM orders, lineitem WHERE o_orderkey = l_orderkey AND rtrim(l_shipmode) IN (rtrim('MAIL'), rtrim('SHIP')) AND l_commitdate < l_receiptdate AND l_shipdate < l_commitdate AND l_receiptdate >= CAST('1994-01-01'::date AS date) AND l_receiptdate < CAST('1995-01-01'::date AS date) GROUP BY 1 ORDER BY rtrim(l_shipmode)
+  Computed by Mason after the engine: nothing
+  Note: an operator's thread time is the engine's, summed over the threads that ran it and the operators under it: a parallel one's exceeds the Execution Time
+Projection  (rows=6) (actual rows=2, thread time=112.244 ms)
+  Projections: __internal_decompress_string(#0), #1, #2
+  ->  Order By  (rows=6) (actual rows=2, thread time=112.242 ms)
+        Order By: #3 ASC
+        ->  Projection  (rows=6) (actual rows=2, thread time=112.171 ms)
+              Projections: __internal_compress_string_uhugeint(#0), #1, #2, #3
+              ->  Projection  (rows=6) (actual rows=2, thread time=112.170 ms)
+                    Projections: 0, high_line_count, low_line_count, rtrim(l_shipmode)
+                    ->  Projection  (rows=6) (actual rows=2, thread time=112.167 ms)
+                          Projections: __internal_decompress_string(#0), #1, #2
+                          ->  Hash Group By  (rows=6) (actual rows=2, thread time=112.165 ms)
+                                Groups: #0
+                                Aggregates: sum(#1), sum(#2)
+                                ->  Projection  (rows=189890) (actual rows=30988, thread time=110.426 ms)
+                                      Projections: l_shipmode, CASE  WHEN (((#1 = '1-URGENT') OR (#1 = '2-HIGH'))) THEN (1) ELSE 0 END, CASE  WHEN (((#1 != '1-URGENT') AND (#1 != '2-HIGH'))) THEN (1) ELSE 0 END
+                                      ->  Projection  (rows=189890) (actual rows=30988, thread time=109.191 ms)
+                                            Projections: __internal_compress_string_uhugeint(#0), #1
+                                            ->  Projection  (rows=189890) (actual rows=30988, thread time=108.633 ms)
+                                                  Projections: l_shipmode, rtrim(o_orderpriority)
+                                                  ->  Hash Join  (rows=189890) (actual rows=30988, thread time=103.455 ms)
+                                                        Join Type: INNER
+                                                        Conditions: o_orderkey = l_orderkey
+                                                        ->  Table Scan on public.orders  (rows=1500000) (actual rows=29099, thread time=9.573 ms)
+                                                              Type: Sequential Scan
+                                                              Projections: o_orderkey, o_orderpriority
+                                                              Dynamic Filters: optional: o_orderkey IN PRF(l_orderkey)
+                                                        ->  Projection  (rows=240048) (actual rows=30988, thread time=86.790 ms)
+                                                              Projections: #0, #1
+                                                              ->  Filter  (rows=240048) (actual rows=30988, thread time=86.768 ms)
+                                                                    Expression: ((l_commitdate < l_receiptdate) AND (l_shipdate < l_commitdate))
+                                                                    ->  Table Scan on public.lineitem  (rows=1200243) (actual rows=252729, thread time=75.290 ms)
+                                                                          Type: Sequential Scan
+                                                                          Projections: l_orderkey, l_shipmode, l_commitdate, l_receiptdate, l_shipdate
+                                                                          Filters: (rtrim(l_shipmode) IN ('MAIL', 'SHIP')), (l_commitdate < '1995-01-01'::DATE), ((l_receiptdate >= '1994-01-01'::DATE) AND (l_receiptdate < '1995-01-01'::DATE)), (l_shipdate < '1995-01-01'::DATE)
+Planning Time: 17.444 ms (Postgres's analysis 9.729, Mason's rewrite 5.261, the engine's planning 2.454)
+Execution Time: 41.091 ms (the engine 40.933, Mason's conversion and exact numerics 0.158)

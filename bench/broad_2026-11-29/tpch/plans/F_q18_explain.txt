@@ -1,0 +1,31 @@
+Limit  (cost=710807.92..710808.17 rows=100 width=75)
+  ->  Sort  (cost=710807.92..712014.19 rows=482509 width=75)
+        Sort Key: orders.o_totalprice DESC, orders.o_orderdate
+        ->  Finalize GroupAggregate  (cost=631379.83..692366.77 rows=482509 width=75)
+              Group Key: customer.c_custkey, orders.o_orderkey
+              ->  Gather Merge  (cost=631379.83..682314.51 rows=402090 width=75)
+                    Workers Planned: 2
+                    ->  Partial GroupAggregate  (cost=630379.81..634903.32 rows=201045 width=75)
+                          Group Key: customer.c_custkey, orders.o_orderkey
+                          ->  Sort  (cost=630379.81..630882.42 rows=201045 width=48)
+                                Sort Key: customer.c_custkey, orders.o_orderkey
+                                ->  Nested Loop  (cost=505415.87..606486.10 rows=201045 width=48)
+                                      ->  Hash Join  (cost=505415.43..541850.73 rows=50271 width=51)
+                                            Hash Cond: (orders.o_orderkey = lineitem_1.l_orderkey)
+                                            ->  Parallel Hash Join  (cost=5006.25..39800.92 rows=625000 width=43)
+                                                  Hash Cond: (orders.o_custkey = customer.c_custkey)
+                                                  ->  Parallel Seq Scan on orders  (cost=0.00..33154.00 rows=625000 width=24)
+                                                  ->  Parallel Hash  (cost=4225.00..4225.00 rows=62500 width=23)
+                                                        ->  Parallel Seq Scan on customer  (cost=0.00..4225.00 rows=62500 width=23)
+                                            ->  Hash  (cost=498901.06..498901.06 rows=120650 width=8)
+                                                  ->  GroupAggregate  (cost=0.43..498901.06 rows=120650 width=8)
+                                                        Group Key: lineitem_1.l_orderkey
+                                                        Filter: (sum(lineitem_1.l_quantity) > '300'::numeric)
+                                                        ->  Index Scan using lineitem_l_orderkey_l_linenumber_key on lineitem lineitem_1  (cost=0.43..463477.47 rows=5998865 width=13)
+                                      ->  Index Scan using lineitem_l_orderkey_l_linenumber_key on lineitem  (cost=0.43..1.12 rows=17 width=13)
+                                            Index Cond: (l_orderkey = orders.o_orderkey)
+JIT:
+  Functions: 36
+  Options: Inlining true, Optimization true, Expressions true, Deforming true
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: type character varying (column)

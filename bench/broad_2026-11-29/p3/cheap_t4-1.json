@@ -1,0 +1,274 @@
+{
+ "refs": {
+  "UTC": {
+   "rows": 25,
+   "md5": "a21493bcedf6d56010cbe65502f0d43b"
+  }
+ },
+ "results": {
+  "C1_15min_two_stage|t=4|tz=UTC": {
+   "min": 71.55069200007347,
+   "median": 75.29480999983207,
+   "raw": [
+    75.29480999983207,
+    78.55287499978658,
+    77.5581120001334,
+    73.01367099989875,
+    71.55069200007347,
+    72.40389499975208,
+    75.9932010000739
+   ],
+   "sql": "SELECT CAST(date_trunc('month', make_timestamptz(q * 900000000)) AS TIMESTAMP) m, sum(s), sum(n) FROM (SELECT epoch_us(created_at) // 900000000 AS q, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 4,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "C1_1hour_two_stage|t=4|tz=UTC": {
+   "min": 66.99057300011191,
+   "median": 67.77841700022691,
+   "raw": [
+    67.20559800032788,
+    67.16754099988975,
+    66.99057300011191,
+    68.16304200037848,
+    70.35556500022722,
+    68.32153499999549,
+    67.77841700022691
+   ],
+   "sql": "SELECT CAST(date_trunc('month', make_timestamptz(q * 3600000000)) AS TIMESTAMP) m, sum(s), sum(n) FROM (SELECT epoch_us(created_at) // 3600000000 AS q, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 4,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "C1_1day_two_stage|t=4|tz=UTC": {
+   "min": 47.40235600002052,
+   "median": 50.08731199995964,
+   "raw": [
+    49.53093499989336,
+    52.076861999921675,
+    50.08731199995964,
+    47.40235600002052,
+    50.56799999965733,
+    51.36807300004875,
+    47.748428000431886
+   ],
+   "sql": "SELECT CAST(date_trunc('month', make_timestamptz(q * 86400000000)) AS TIMESTAMP) m, sum(s), sum(n) FROM (SELECT epoch_us(created_at) // 86400000000 AS q, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 4,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "C2_date_two_stage|t=4|tz=UTC": {
+   "min": 206.72537699965687,
+   "median": 210.79478700039544,
+   "raw": [
+    209.1323800000282,
+    215.09122700035732,
+    236.46194900038608,
+    210.79478700039544,
+    215.37585499982015,
+    206.72537699965687,
+    207.8503359998649
+   ],
+   "sql": "SELECT CAST(date_trunc('month', d) AS TIMESTAMP) m, sum(s), sum(n) FROM (SELECT CAST(created_at AS DATE) d, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 4,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "C3_year_month_rebuild|t=4|tz=UTC": {
+   "min": 302.9541760001848,
+   "median": 305.01209000021845,
+   "raw": [
+    326.5012280003248,
+    305.01209000021845,
+    309.2211499997575,
+    308.52278700012903,
+    304.1670999996313,
+    302.9541760001848,
+    303.8951760004238
+   ],
+   "sql": "SELECT make_timestamptz(y, mo, 1, 0, 0, 0.0) m, sum(s), sum(n) FROM (SELECT year(created_at) y, month(created_at) mo, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1, 2) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 4,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "C3b_year_month_rebuild_naive|t=4|tz=UTC": {
+   "min": 300.4768570003762,
+   "median": 322.7362540001195,
+   "raw": [
+    310.17008399976476,
+    343.55873099957535,
+    322.7362540001195,
+    336.9762769998488,
+    311.5685369998573,
+    332.2727639997538,
+    300.4768570003762
+   ],
+   "sql": "SELECT CAST(make_timestamptz(y, mo, 1, 0, 0, 0.0) AS TIMESTAMP) m, sum(s), sum(n) FROM (SELECT year(created_at) y, month(created_at) mo, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1, 2) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 4,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "C1_15min_two_stage|t=1|tz=UTC": {
+   "min": 225.01317599972026,
+   "median": 227.09323999970366,
+   "raw": [
+    225.43558899997151,
+    227.09323999970366,
+    232.8616729996611,
+    229.1905269999006,
+    225.01317599972026,
+    252.20280399980766,
+    226.34689999995317
+   ],
+   "sql": "SELECT CAST(date_trunc('month', make_timestamptz(q * 900000000)) AS TIMESTAMP) m, sum(s), sum(n) FROM (SELECT epoch_us(created_at) // 900000000 AS q, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 1,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "C1_1hour_two_stage|t=1|tz=UTC": {
+   "min": 205.99564699978146,
+   "median": 216.9354759998896,
+   "raw": [
+    205.99564699978146,
+    236.73742900018624,
+    244.58498900003178,
+    215.90979499978857,
+    216.20240100037336,
+    216.9354759998896,
+    270.03823899985946
+   ],
+   "sql": "SELECT CAST(date_trunc('month', make_timestamptz(q * 3600000000)) AS TIMESTAMP) m, sum(s), sum(n) FROM (SELECT epoch_us(created_at) // 3600000000 AS q, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 1,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "C1_1day_two_stage|t=1|tz=UTC": {
+   "min": 134.98251300006814,
+   "median": 139.75249800023448,
+   "raw": [
+    134.98251300006814,
+    137.15539600025295,
+    146.62956199981636,
+    147.75459499969656,
+    139.75249800023448,
+    144.33244900010322,
+    135.32618099998217
+   ],
+   "sql": "SELECT CAST(date_trunc('month', make_timestamptz(q * 86400000000)) AS TIMESTAMP) m, sum(s), sum(n) FROM (SELECT epoch_us(created_at) // 86400000000 AS q, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 1,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "C2_date_two_stage|t=1|tz=UTC": {
+   "min": 733.5250450000785,
+   "median": 766.9333999997434,
+   "raw": [
+    733.5250450000785,
+    737.6931550002155,
+    766.9333999997434,
+    774.5203919998858,
+    779.1409849996853,
+    747.9492229999778,
+    773.925538000185
+   ],
+   "sql": "SELECT CAST(date_trunc('month', d) AS TIMESTAMP) m, sum(s), sum(n) FROM (SELECT CAST(created_at AS DATE) d, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 1,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "C3_year_month_rebuild|t=1|tz=UTC": {
+   "min": 1141.902815999856,
+   "median": 1169.9618779998673,
+   "raw": [
+    1141.902815999856,
+    1149.7977730000457,
+    1169.9618779998673,
+    1188.6216070001865,
+    1168.6335399999734,
+    1204.5561220002128,
+    1226.3752509998085
+   ],
+   "sql": "SELECT make_timestamptz(y, mo, 1, 0, 0, 0.0) m, sum(s), sum(n) FROM (SELECT year(created_at) y, month(created_at) mo, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1, 2) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 1,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  },
+  "C3b_year_month_rebuild_naive|t=1|tz=UTC": {
+   "min": 1139.3405009998787,
+   "median": 1177.3199910003314,
+   "raw": [
+    1139.6930149999207,
+    1211.969991999922,
+    1190.3291210001044,
+    1177.3199910003314,
+    1183.632579999994,
+    1165.4557830001977,
+    1139.3405009998787
+   ],
+   "sql": "SELECT CAST(make_timestamptz(y, mo, 1, 0, 0, 0.0) AS TIMESTAMP) m, sum(s), sum(n) FROM (SELECT year(created_at) y, month(created_at) mo, sum(amount) s, count(*) n FROM lake.public.orders GROUP BY 1, 2) GROUP BY 1",
+   "tz": "UTC",
+   "threads": 1,
+   "equal": true,
+   "answer": {
+    "rows": 25,
+    "md5": "a21493bcedf6d56010cbe65502f0d43b"
+   },
+   "note": ""
+  }
+ }
+}

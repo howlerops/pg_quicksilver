@@ -1,0 +1,13 @@
+{
+ "prefix": "/var/lib/postgresql/crm/load/p4c",
+ "log_span_s": 120.0,
+ "tps_from_log": 2048.0,
+ "tx_logged": 245762,
+ "avg_ms": 6.906,
+ "p50_ms": 2.934,
+ "p95_ms": 23.973,
+ "p99_ms": 80.185,
+ "max_ms": 198.439,
+ "sched_lag_avg_ms": 3.291,
+ "sched_lag_p99_ms": 71.797
+}

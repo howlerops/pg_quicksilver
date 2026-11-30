@@ -1,0 +1,19 @@
+{
+ "label": "p5",
+ "target_lsn": "3/7A829E48",
+ "tolerance_bytes": 4096,
+ "applied_lsn": "3/7A829E18",
+ "sec_to_applied_ge_target": 0.01,
+ "sec_to_counts_equal": 7.64,
+ "counts": {
+  "crm.activities": {
+   "heap": 3491640,
+   "mirror": 3491640
+  },
+  "crm.opportunity_stage_history": {
+   "heap": 968126,
+   "mirror": 968126
+  }
+ },
+ "readyz_code": 200
+}

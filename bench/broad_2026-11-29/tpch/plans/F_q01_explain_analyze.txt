@@ -1,0 +1,46 @@
+Finalize GroupAggregate  (cost=240055.11..240057.07 rows=6 width=236) (actual time=1775.479..1786.359 rows=4 loops=1)
+  Output: l_returnflag, l_linestatus, sum(l_quantity), sum(l_extendedprice), sum((l_extendedprice * ('1'::numeric - l_discount))), sum(((l_extendedprice * ('1'::numeric - l_discount)) * ('1'::numeric + l_tax))), avg(l_quantity), avg(l_extendedprice), avg(l_discount), count(*)
+  Group Key: lineitem.l_returnflag, lineitem.l_linestatus
+  ->  Gather Merge  (cost=240055.11..240056.51 rows=12 width=236) (actual time=1775.452..1786.286 rows=12 loops=1)
+        Output: l_returnflag, l_linestatus, (PARTIAL sum(l_quantity)), (PARTIAL sum(l_extendedprice)), (PARTIAL sum((l_extendedprice * ('1'::numeric - l_discount)))), (PARTIAL sum(((l_extendedprice * ('1'::numeric - l_discount)) * ('1'::numeric + l_tax)))), (PARTIAL avg(l_quantity)), (PARTIAL avg(l_extendedprice)), (PARTIAL avg(l_discount)), (PARTIAL count(*))
+        Workers Planned: 2
+        Workers Launched: 2
+        ->  Sort  (cost=239055.09..239055.11 rows=6 width=236) (actual time=1757.422..1757.424 rows=4 loops=3)
+              Output: l_returnflag, l_linestatus, (PARTIAL sum(l_quantity)), (PARTIAL sum(l_extendedprice)), (PARTIAL sum((l_extendedprice * ('1'::numeric - l_discount)))), (PARTIAL sum(((l_extendedprice * ('1'::numeric - l_discount)) * ('1'::numeric + l_tax)))), (PARTIAL avg(l_quantity)), (PARTIAL avg(l_extendedprice)), (PARTIAL avg(l_discount)), (PARTIAL count(*))
+              Sort Key: lineitem.l_returnflag, lineitem.l_linestatus
+              Sort Method: quicksort  Memory: 26kB
+              Worker 0:  actual time=1748.295..1748.296 rows=4 loops=1
+                Sort Method: quicksort  Memory: 26kB
+                JIT:
+                  Functions: 8
+                  Options: Inlining false, Optimization false, Expressions true, Deforming true
+                  Timing: Generation 0.699 ms (Deform 0.336 ms), Inlining 0.000 ms, Optimization 0.334 ms, Emission 6.362 ms, Total 7.395 ms
+              Worker 1:  actual time=1748.992..1748.994 rows=4 loops=1
+                Sort Method: quicksort  Memory: 26kB
+                JIT:
+                  Functions: 8
+                  Options: Inlining false, Optimization false, Expressions true, Deforming true
+                  Timing: Generation 0.755 ms (Deform 0.337 ms), Inlining 0.000 ms, Optimization 0.435 ms, Emission 7.264 ms, Total 8.454 ms
+              ->  Partial HashAggregate  (cost=239054.88..239055.01 rows=6 width=236) (actual time=1757.385..1757.390 rows=4 loops=3)
+                    Output: l_returnflag, l_linestatus, PARTIAL sum(l_quantity), PARTIAL sum(l_extendedprice), PARTIAL sum((l_extendedprice * ('1'::numeric - l_discount))), PARTIAL sum(((l_extendedprice * ('1'::numeric - l_discount)) * ('1'::numeric + l_tax))), PARTIAL avg(l_quantity), PARTIAL avg(l_extendedprice), PARTIAL avg(l_discount), PARTIAL count(*)
+                    Group Key: lineitem.l_returnflag, lineitem.l_linestatus
+                    Batches: 1  Memory Usage: 24kB
+                    Worker 0:  actual time=1748.250..1748.255 rows=4 loops=1
+                      Batches: 1  Memory Usage: 24kB
+                    Worker 1:  actual time=1748.943..1748.949 rows=4 loops=1
+                      Batches: 1  Memory Usage: 24kB
+                    ->  Parallel Seq Scan on public.lineitem  (cost=0.00..152794.09 rows=2464594 width=25) (actual time=7.958..304.350 rows=1972197 loops=3)
+                          Output: l_orderkey, l_partkey, l_suppkey, l_linenumber, l_quantity, l_extendedprice, l_discount, l_tax, l_returnflag, l_linestatus, l_shipdate, l_commitdate, l_receiptdate, l_shipinstruct, l_shipmode, l_comment, l_key
+                          Filter: (lineitem.l_shipdate <= '1998-09-02'::date)
+                          Rows Removed by Filter: 28208
+                          Worker 0:  actual time=6.692..308.340 rows=2123386 loops=1
+                          Worker 1:  actual time=7.704..314.817 rows=1852431 loops=1
+Query Identifier: 5462413145817419456
+Planning Time: 0.342 ms
+JIT:
+  Functions: 27
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+  Timing: Generation 2.696 ms (Deform 1.199 ms), Inlining 0.000 ms, Optimization 1.364 ms, Emission 22.514 ms, Total 26.573 ms
+Execution Time: 1787.735 ms
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: operator pg_catalog.=(character,character) and 4 more

@@ -1,0 +1,93 @@
+Limit  (cost=710807.92..710808.17 rows=100 width=75) (actual time=3059.315..3080.231 rows=57 loops=1)
+  Output: customer.c_name, customer.c_custkey, orders.o_orderkey, orders.o_orderdate, orders.o_totalprice, (sum(lineitem.l_quantity))
+  ->  Sort  (cost=710807.92..712014.19 rows=482509 width=75) (actual time=2759.547..2780.458 rows=57 loops=1)
+        Output: customer.c_name, customer.c_custkey, orders.o_orderkey, orders.o_orderdate, orders.o_totalprice, (sum(lineitem.l_quantity))
+        Sort Key: orders.o_totalprice DESC, orders.o_orderdate
+        Sort Method: quicksort  Memory: 32kB
+        ->  Finalize GroupAggregate  (cost=631379.83..692366.77 rows=482509 width=75) (actual time=2759.357..2780.333 rows=57 loops=1)
+              Output: customer.c_name, customer.c_custkey, orders.o_orderkey, orders.o_orderdate, orders.o_totalprice, sum(lineitem.l_quantity)
+              Group Key: customer.c_custkey, orders.o_orderkey
+              ->  Gather Merge  (cost=631379.83..682314.51 rows=402090 width=75) (actual time=2759.339..2780.279 rows=57 loops=1)
+                    Output: customer.c_custkey, orders.o_orderkey, customer.c_name, orders.o_orderdate, orders.o_totalprice, (PARTIAL sum(lineitem.l_quantity))
+                    Workers Planned: 2
+                    Workers Launched: 2
+                    ->  Partial GroupAggregate  (cost=630379.81..634903.32 rows=201045 width=75) (actual time=2735.971..2736.008 rows=19 loops=3)
+                          Output: customer.c_custkey, orders.o_orderkey, customer.c_name, orders.o_orderdate, orders.o_totalprice, PARTIAL sum(lineitem.l_quantity)
+                          Group Key: customer.c_custkey, orders.o_orderkey
+                          Worker 0:  actual time=2733.653..2733.691 rows=17 loops=1
+                            JIT:
+                              Functions: 33
+                              Options: Inlining true, Optimization true, Expressions true, Deforming true
+                              Timing: Generation 1.335 ms (Deform 0.569 ms), Inlining 79.542 ms, Optimization 114.733 ms, Emission 80.566 ms, Total 276.176 ms
+                          Worker 1:  actual time=2715.415..2715.456 rows=26 loops=1
+                            JIT:
+                              Functions: 33
+                              Options: Inlining true, Optimization true, Expressions true, Deforming true
+                              Timing: Generation 2.053 ms (Deform 0.996 ms), Inlining 117.426 ms, Optimization 121.300 ms, Emission 73.305 ms, Total 314.084 ms
+                          ->  Sort  (cost=630379.81..630882.42 rows=201045 width=48) (actual time=2735.913..2735.926 rows=133 loops=3)
+                                Output: customer.c_custkey, orders.o_orderkey, customer.c_name, orders.o_orderdate, orders.o_totalprice, lineitem.l_quantity
+                                Sort Key: customer.c_custkey, orders.o_orderkey
+                                Sort Method: quicksort  Memory: 31kB
+                                Worker 0:  actual time=2733.589..2733.603 rows=119 loops=1
+                                  Sort Method: quicksort  Memory: 33kB
+                                Worker 1:  actual time=2715.355..2715.369 rows=182 loops=1
+                                  Sort Method: quicksort  Memory: 37kB
+                                ->  Nested Loop  (cost=505415.87..606486.10 rows=201045 width=48) (actual time=2435.961..2735.757 rows=133 loops=3)
+                                      Output: customer.c_custkey, orders.o_orderkey, customer.c_name, orders.o_orderdate, orders.o_totalprice, lineitem.l_quantity
+                                      Worker 0:  actual time=2422.249..2733.469 rows=119 loops=1
+                                      Worker 1:  actual time=2404.989..2715.064 rows=182 loops=1
+                                      ->  Hash Join  (cost=505415.43..541850.73 rows=50271 width=51) (actual time=2435.910..2735.098 rows=19 loops=3)
+                                            Output: customer.c_name, customer.c_custkey, orders.o_orderkey, orders.o_orderdate, orders.o_totalprice, lineitem_1.l_orderkey
+                                            Inner Unique: true
+                                            Hash Cond: (orders.o_orderkey = lineitem_1.l_orderkey)
+                                            Worker 0:  actual time=2422.202..2732.906 rows=17 loops=1
+                                            Worker 1:  actual time=2404.954..2714.210 rows=26 loops=1
+                                            ->  Parallel Hash Join  (cost=5006.25..39800.92 rows=625000 width=43) (actual time=333.274..571.971 rows=500000 loops=3)
+                                                  Output: customer.c_name, customer.c_custkey, orders.o_orderkey, orders.o_orderdate, orders.o_totalprice
+                                                  Inner Unique: true
+                                                  Hash Cond: (orders.o_custkey = customer.c_custkey)
+                                                  Worker 0:  actual time=331.058..570.187 rows=510970 loops=1
+                                                  Worker 1:  actual time=312.640..552.649 rows=502107 loops=1
+                                                  ->  Parallel Seq Scan on public.orders  (cost=0.00..33154.00 rows=625000 width=24) (actual time=0.026..55.490 rows=500000 loops=3)
+                                                        Output: orders.o_orderkey, orders.o_custkey, orders.o_orderstatus, orders.o_totalprice, orders.o_orderdate, orders.o_orderpriority, orders.o_clerk, orders.o_shippriority, orders.o_comment
+                                                        Worker 0:  actual time=0.027..53.657 rows=510970 loops=1
+                                                        Worker 1:  actual time=0.016..56.472 rows=502107 loops=1
+                                                  ->  Parallel Hash  (cost=4225.00..4225.00 rows=62500 width=23) (actual time=332.542..332.544 rows=50000 loops=3)
+                                                        Output: customer.c_name, customer.c_custkey
+                                                        Buckets: 262144  Batches: 1  Memory Usage: 10336kB
+                                                        Worker 0:  actual time=330.796..330.798 rows=84 loops=1
+                                                        Worker 1:  actual time=312.332..312.334 rows=83 loops=1
+                                                        ->  Parallel Seq Scan on public.customer  (cost=0.00..4225.00 rows=62500 width=23) (actual time=195.585..202.813 rows=50000 loops=3)
+                                                              Output: customer.c_name, customer.c_custkey
+                                                              Worker 0:  actual time=274.727..274.748 rows=84 loops=1
+                                                              Worker 1:  actual time=311.984..312.011 rows=83 loops=1
+                                            ->  Hash  (cost=498901.06..498901.06 rows=120650 width=8) (actual time=2089.609..2089.611 rows=57 loops=3)
+                                                  Output: lineitem_1.l_orderkey
+                                                  Buckets: 131072  Batches: 1  Memory Usage: 1027kB
+                                                  Worker 0:  actual time=2089.364..2089.365 rows=57 loops=1
+                                                  Worker 1:  actual time=2089.737..2089.739 rows=57 loops=1
+                                                  ->  GroupAggregate  (cost=0.43..498901.06 rows=120650 width=8) (actual time=3.097..2089.425 rows=57 loops=3)
+                                                        Output: lineitem_1.l_orderkey
+                                                        Group Key: lineitem_1.l_orderkey
+                                                        Filter: (sum(lineitem_1.l_quantity) > '300'::numeric)
+                                                        Rows Removed by Filter: 1499943
+                                                        Worker 0:  actual time=3.066..2089.173 rows=57 loops=1
+                                                        Worker 1:  actual time=3.103..2089.561 rows=57 loops=1
+                                                        ->  Index Scan using lineitem_l_orderkey_l_linenumber_key on public.lineitem lineitem_1  (cost=0.43..463477.47 rows=5998865 width=13) (actual time=0.030..1102.828 rows=6001215 loops=3)
+                                                              Output: lineitem_1.l_orderkey, lineitem_1.l_partkey, lineitem_1.l_suppkey, lineitem_1.l_linenumber, lineitem_1.l_quantity, lineitem_1.l_extendedprice, lineitem_1.l_discount, lineitem_1.l_tax, lineitem_1.l_returnflag, lineitem_1.l_linestatus, lineitem_1.l_shipdate, lineitem_1.l_commitdate, lineitem_1.l_receiptdate, lineitem_1.l_shipinstruct, lineitem_1.l_shipmode, lineitem_1.l_comment, lineitem_1.l_key
+                                                              Worker 0:  actual time=0.036..1045.899 rows=6001215 loops=1
+                                                              Worker 1:  actual time=0.038..1147.591 rows=6001215 loops=1
+                                      ->  Index Scan using lineitem_l_orderkey_l_linenumber_key on public.lineitem  (cost=0.43..1.12 rows=17 width=13) (actual time=0.023..0.026 rows=7 loops=57)
+                                            Output: lineitem.l_orderkey, lineitem.l_partkey, lineitem.l_suppkey, lineitem.l_linenumber, lineitem.l_quantity, lineitem.l_extendedprice, lineitem.l_discount, lineitem.l_tax, lineitem.l_returnflag, lineitem.l_linestatus, lineitem.l_shipdate, lineitem.l_commitdate, lineitem.l_receiptdate, lineitem.l_shipinstruct, lineitem.l_shipmode, lineitem.l_comment, lineitem.l_key
+                                            Index Cond: (lineitem.l_orderkey = orders.o_orderkey)
+                                            Worker 0:  actual time=0.022..0.024 rows=7 loops=17
+                                            Worker 1:  actual time=0.024..0.026 rows=7 loops=26
+Query Identifier: -4332966600365399298
+Planning Time: 1.427 ms
+JIT:
+  Functions: 103
+  Options: Inlining true, Optimization true, Expressions true, Deforming true
+  Timing: Generation 4.417 ms (Deform 2.030 ms), Inlining 264.237 ms, Optimization 371.183 ms, Emission 251.419 ms, Total 891.257 ms
+Execution Time: 3101.031 ms
+Quicksilver: heap (construct not on the allowlist)
+Quicksilver Detail: type character varying (column)

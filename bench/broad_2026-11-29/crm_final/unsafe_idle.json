@@ -1,0 +1,33 @@
+{
+ "d1": [],
+ "d2.1": [],
+ "d2.2": [],
+ "d3": [],
+ "d4": [
+  {
+   "kind": "feature",
+   "ident": "CoalesceExpr merging numeric of different scales",
+   "detail": "PostgreSQL keeps each value's scale, the mirror one per column"
+  },
+  {
+   "kind": "function",
+   "ident": "pg_catalog.\"numeric\"(integer)",
+   "detail": "exact only as the operand of a comparison"
+  },
+  {
+   "kind": "aggregate",
+   "ident": "sum(numeric) below a subquery",
+   "detail": "its rows may have been sent"
+  }
+ ],
+ "d5": [],
+ "d6": [
+  {
+   "kind": "aggregate",
+   "ident": "pg_catalog.avg(integer)",
+   "detail": null
+  }
+ ],
+ "d7": [],
+ "d8": []
+}

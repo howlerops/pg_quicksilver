@@ -1,0 +1,8 @@
+free_before_bytes=15120506880  free_human=15G
+wal_lsn_before=8/CCCBE050
+wal_lsn_after=9/ECEED888 rc=0
+pgbench_rc=0
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 1917.788 ms
+ - latency stddev = 4320.500 ms

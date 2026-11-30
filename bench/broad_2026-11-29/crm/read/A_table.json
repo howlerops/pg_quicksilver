@@ -1,0 +1,475 @@
+{
+ "caught_up": [
+  {
+   "event": "caught_up",
+   "caught_up_s": 0.9,
+   "counts": {
+    "crm.users": [
+     200,
+     200
+    ],
+    "crm.accounts": [
+     200000,
+     200000
+    ],
+    "crm.contacts": [
+     716089,
+     716089
+    ],
+    "crm.opportunities": [
+     300000,
+     300000
+    ],
+    "crm.activities": [
+     3525303,
+     3525303
+    ],
+    "crm.opportunity_stage_history": [
+     993070,
+     993070
+    ],
+    "crm.tags": [
+     4497,
+     4497
+    ],
+    "crm.account_tags": [
+     382883,
+     382883
+    ]
+   },
+   "compaction_backlog": 35,
+   "lag_bytes": 98850512
+  }
+ ],
+ "rows": [
+  {
+   "stmt": "d1",
+   "heap": {
+    "min": 71.7,
+    "median": 79.5,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 25
+   },
+   "auto": {
+    "min": 31.7,
+    "median": 34.9,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | 89817 rows from mirrored tables, over 50000"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 25
+   },
+   "mirror": {
+    "min": 24.1,
+    "median": 25.6,
+    "sides": [
+     "mirror"
+    ],
+    "reasons": [
+     "mirror: routed | quicksilver.route = mirror"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 25
+   }
+  },
+  {
+   "stmt": "d2.1",
+   "heap": {
+    "min": 154.3,
+    "median": 164.6,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 25
+   },
+   "auto": {
+    "min": 166.3,
+    "median": 171.0,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | operator pg_catalog.-(timestamp with time zone,interval) and 2 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 25
+   },
+   "mirror": {
+    "min": 156.7,
+    "median": 162.9,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | operator pg_catalog.-(timestamp with time zone,interval) and 2 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": [
+     "Quicksilver: heap (construct not on the allowlist)",
+     "Quicksilver Detail: operator pg_catalog.-(timestamp with time zone,interval) and 2 more"
+    ],
+    "nrows": 25
+   }
+  },
+  {
+   "stmt": "d2.2",
+   "heap": {
+    "min": 54.6,
+    "median": 58.4,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 32
+   },
+   "auto": {
+    "min": 51.0,
+    "median": 60.1,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | function pg_catalog.timestamptz(pg_catalog.date) and 4 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 32
+   },
+   "mirror": {
+    "min": 51.5,
+    "median": 52.1,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | function pg_catalog.timestamptz(pg_catalog.date) and 4 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": [
+     "Quicksilver: heap (construct not on the allowlist)",
+     "Quicksilver Detail: function pg_catalog.timestamptz(pg_catalog.date) and 4 more"
+    ],
+    "nrows": 32
+   }
+  },
+  {
+   "stmt": "d3",
+   "heap": {
+    "min": 544.0,
+    "median": 578.9,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 130
+   },
+   "auto": {
+    "min": 530.3,
+    "median": 557.8,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | operator pg_catalog.-(timestamp with time zone,interval) and 2 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 130
+   },
+   "mirror": {
+    "min": 535.4,
+    "median": 574.8,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | operator pg_catalog.-(timestamp with time zone,interval) and 2 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": [
+     "Quicksilver: heap (construct not on the allowlist)",
+     "Quicksilver Detail: operator pg_catalog.-(timestamp with time zone,interval) and 2 more"
+    ],
+    "nrows": 130
+   }
+  },
+  {
+   "stmt": "d4",
+   "heap": {
+    "min": 974.9,
+    "median": 1015.9,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 40
+   },
+   "auto": {
+    "min": 969.6,
+    "median": 1057.0,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | feature cte and 2 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 40
+   },
+   "mirror": {
+    "min": 1025.7,
+    "median": 1043.2,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | feature cte and 2 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": [
+     "Quicksilver: heap (construct not on the allowlist)",
+     "Quicksilver Detail: feature cte and 2 more"
+    ],
+    "nrows": 40
+   }
+  },
+  {
+   "stmt": "d5",
+   "heap": {
+    "min": 675.5,
+    "median": 692.5,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 50
+   },
+   "auto": {
+    "min": 661.8,
+    "median": 705.2,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | operator pg_catalog.<(pg_catalog.uuid,pg_catalog.uuid) and 3 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 50
+   },
+   "mirror": {
+    "min": 667.7,
+    "median": 686.4,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | operator pg_catalog.<(pg_catalog.uuid,pg_catalog.uuid) and 3 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": [
+     "Quicksilver: heap (construct not on the allowlist)",
+     "Quicksilver Detail: operator pg_catalog.<(pg_catalog.uuid,pg_catalog.uuid) and 3 more"
+    ],
+    "nrows": 50
+   }
+  },
+  {
+   "stmt": "d6",
+   "heap": {
+    "min": 112.8,
+    "median": 115.5,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 60
+   },
+   "auto": {
+    "min": 109.4,
+    "median": 122.0,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | function pg_catalog.width_bucket(double precision,double precision,double precision,integer) and 2 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 60
+   },
+   "mirror": {
+    "min": 112.3,
+    "median": 114.9,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | function pg_catalog.width_bucket(double precision,double precision,double precision,integer) and 2 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": [
+     "Quicksilver: heap (construct not on the allowlist)",
+     "Quicksilver Detail: function pg_catalog.width_bucket(double precision,double precision,double precision,integer) and 2 more"
+    ],
+    "nrows": 60
+   }
+  },
+  {
+   "stmt": "d7",
+   "heap": {
+    "min": 1693.6,
+    "median": 1742.8,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 42
+   },
+   "auto": {
+    "min": 1720.9,
+    "median": 1770.9,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | feature agg_distinct"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 42
+   },
+   "mirror": {
+    "min": 1710.7,
+    "median": 1716.0,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | feature agg_distinct"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": [
+     "Quicksilver: heap (construct not on the allowlist)",
+     "Quicksilver Detail: feature agg_distinct"
+    ],
+    "nrows": 42
+   }
+  },
+  {
+   "stmt": "d8",
+   "heap": {
+    "min": 134.6,
+    "median": 142.2,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: quicksilver.route = heap"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 10
+   },
+   "auto": {
+    "min": 138.9,
+    "median": 141.5,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | operator pg_catalog.-(timestamp with time zone,interval) and 2 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": null,
+    "nrows": 10
+   },
+   "mirror": {
+    "min": 134.4,
+    "median": 139.3,
+    "sides": [
+     "heap"
+    ],
+    "reasons": [
+     "heap: construct not on the allowlist | operator pg_catalog.-(timestamp with time zone,interval) and 2 more"
+    ],
+    "equal_heap_all": true,
+    "errs": [],
+    "explain": [
+     "Quicksilver: heap (construct not on the allowlist)",
+     "Quicksilver Detail: operator pg_catalog.-(timestamp with time zone,interval) and 2 more"
+    ],
+    "nrows": 10
+   }
+  }
+ ]
+}

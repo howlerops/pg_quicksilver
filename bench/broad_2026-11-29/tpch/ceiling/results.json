@@ -1,0 +1,1001 @@
+[
+ {
+  "q": "q01",
+  "ordered": true,
+  "runs_ms": [
+   79.42528900002799,
+   72.98707399968407,
+   67.3244909994537,
+   70.58355899971502,
+   73.34177499978978
+  ],
+  "status": "ok",
+  "warm_ms": 107.36646999976074,
+  "rows": 4,
+  "cols": [
+   "l_returnflag",
+   "l_linestatus",
+   "sum_qty",
+   "sum_base_price",
+   "sum_disc_price",
+   "sum_charge",
+   "avg_qty",
+   "avg_price",
+   "avg_disc",
+   "count_order"
+  ],
+  "types": [
+   "VARCHAR",
+   "VARCHAR",
+   "DECIMAL(38,2)",
+   "DECIMAL(38,2)",
+   "DECIMAL(38,4)",
+   "DECIMAL(38,6)",
+   "DOUBLE",
+   "DOUBLE",
+   "DOUBLE",
+   "BIGINT"
+  ],
+  "rows_hash": "24a5b44edd706efc",
+  "stable_rowcount": true,
+  "min_ms": 67.3244909994537,
+  "median_ms": 72.98707399968407,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "l_returnflag",
+   "l_linestatus",
+   "sum_qty",
+   "sum_base_price",
+   "sum_disc_price",
+   "sum_charge",
+   "avg_qty",
+   "avg_price",
+   "avg_disc",
+   "count_order"
+  ],
+  "equal": true,
+  "class": null
+ },
+ {
+  "q": "q02",
+  "ordered": true,
+  "runs_ms": [
+   39.87687600056233,
+   39.39987299963832,
+   41.19004599942855,
+   38.93634799987922,
+   35.84674400008225
+  ],
+  "status": "ok",
+  "warm_ms": 54.272974000014074,
+  "rows": 0,
+  "cols": [
+   "s_acctbal",
+   "s_name",
+   "n_name",
+   "p_partkey",
+   "p_mfgr",
+   "s_address",
+   "s_phone",
+   "s_comment"
+  ],
+  "types": [
+   "DECIMAL(15,2)",
+   "VARCHAR",
+   "VARCHAR",
+   "INTEGER",
+   "VARCHAR",
+   "VARCHAR",
+   "VARCHAR",
+   "VARCHAR"
+  ],
+  "rows_hash": "4f53cda18c2baa0c",
+  "stable_rowcount": true,
+  "min_ms": 35.84674400008225,
+  "median_ms": 39.39987299963832,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "s_acctbal",
+   "s_name",
+   "n_name",
+   "p_partkey",
+   "p_mfgr",
+   "s_address",
+   "s_phone",
+   "s_comment"
+  ],
+  "equal": false,
+  "first_diff": {
+   "index": 0,
+   "duckdb": "<missing>",
+   "reference": [
+    "9938.53",
+    "Supplier#000005359       ",
+    "UNITED KINGDOM           ",
+    "185358",
+    "Manufacturer#4           ",
+    "QKuHYh,vZGiwu2FWEJoLDx04",
+    "33-429-790-6131",
+    "uriously regular requests hag"
+   ]
+  },
+  "class": "row count 0 vs 100",
+  "equal_if_trailing_stripped": false,
+  "equal_if_numerics_2dp": false
+ },
+ {
+  "q": "q03",
+  "ordered": true,
+  "runs_ms": [
+   29.31979400000273,
+   26.328349999857892,
+   30.19157200014888,
+   30.26726999996754,
+   34.942500999932236
+  ],
+  "status": "ok",
+  "warm_ms": 30.140568999740935,
+  "rows": 0,
+  "cols": [
+   "l_orderkey",
+   "revenue",
+   "o_orderdate",
+   "o_shippriority"
+  ],
+  "types": [
+   "BIGINT",
+   "DECIMAL(38,4)",
+   "DATE",
+   "INTEGER"
+  ],
+  "rows_hash": "4f53cda18c2baa0c",
+  "stable_rowcount": true,
+  "min_ms": 26.328349999857892,
+  "median_ms": 30.19157200014888,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "l_orderkey",
+   "revenue",
+   "o_orderdate",
+   "o_shippriority"
+  ],
+  "equal": false,
+  "first_diff": {
+   "index": 0,
+   "duckdb": "<missing>",
+   "reference": [
+    "2456423",
+    "406181.01",
+    "1995-03-05",
+    "0"
+   ]
+  },
+  "class": "row count 0 vs 10",
+  "equal_if_trailing_stripped": false,
+  "equal_if_numerics_2dp": false
+ },
+ {
+  "q": "q04",
+  "ordered": true,
+  "runs_ms": [
+   73.02599400009058,
+   63.93940999987535,
+   62.40117299967096,
+   60.233248000258754,
+   51.48784599987266
+  ],
+  "status": "ok",
+  "warm_ms": 70.64985699980753,
+  "rows": 5,
+  "cols": [
+   "o_orderpriority",
+   "order_count"
+  ],
+  "types": [
+   "VARCHAR",
+   "BIGINT"
+  ],
+  "rows_hash": "5e0f9c5e6af28702",
+  "stable_rowcount": true,
+  "min_ms": 51.48784599987266,
+  "median_ms": 62.40117299967096,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "o_orderpriority",
+   "order_count"
+  ],
+  "equal": true,
+  "class": null
+ },
+ {
+  "q": "q05",
+  "ordered": true,
+  "runs_ms": [
+   36.63271799996437,
+   36.86102299980121,
+   37.00823000053788,
+   34.92043900041608,
+   37.978743000167015
+  ],
+  "status": "ok",
+  "warm_ms": 39.394862999870384,
+  "rows": 0,
+  "cols": [
+   "n_name",
+   "revenue"
+  ],
+  "types": [
+   "VARCHAR",
+   "DECIMAL(38,4)"
+  ],
+  "rows_hash": "4f53cda18c2baa0c",
+  "stable_rowcount": true,
+  "min_ms": 34.92043900041608,
+  "median_ms": 36.86102299980121,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "n_name",
+   "revenue"
+  ],
+  "equal": false,
+  "first_diff": {
+   "index": 0,
+   "duckdb": "<missing>",
+   "reference": [
+    "INDONESIA                ",
+    "55502041.17"
+   ]
+  },
+  "class": "row count 0 vs 5",
+  "equal_if_trailing_stripped": false,
+  "equal_if_numerics_2dp": false
+ },
+ {
+  "q": "q06",
+  "ordered": false,
+  "runs_ms": [
+   42.12206400006835,
+   49.94800599979499,
+   50.2185940003983,
+   48.50324900053238,
+   39.37449600016407
+  ],
+  "status": "ok",
+  "warm_ms": 37.79962200042064,
+  "rows": 1,
+  "cols": [
+   "revenue"
+  ],
+  "types": [
+   "DECIMAL(38,4)"
+  ],
+  "rows_hash": "8a0eaa0b319a0b4f",
+  "stable_rowcount": true,
+  "min_ms": 39.37449600016407,
+  "median_ms": 48.50324900053238,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "revenue"
+  ],
+  "equal": true,
+  "class": null
+ },
+ {
+  "q": "q07",
+  "ordered": true,
+  "runs_ms": [
+   37.366153999755625,
+   55.23319499934587,
+   42.985406999832776,
+   36.934769000254164,
+   39.56138000012288
+  ],
+  "status": "ok",
+  "warm_ms": 43.58420799962914,
+  "rows": 0,
+  "cols": [
+   "supp_nation",
+   "cust_nation",
+   "l_year",
+   "revenue"
+  ],
+  "types": [
+   "VARCHAR",
+   "VARCHAR",
+   "BIGINT",
+   "DECIMAL(38,4)"
+  ],
+  "rows_hash": "4f53cda18c2baa0c",
+  "stable_rowcount": true,
+  "min_ms": 36.934769000254164,
+  "median_ms": 39.56138000012288,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "supp_nation",
+   "cust_nation",
+   "l_year",
+   "revenue"
+  ],
+  "equal": false,
+  "first_diff": {
+   "index": 0,
+   "duckdb": "<missing>",
+   "reference": [
+    "FRANCE                   ",
+    "GERMANY                  ",
+    "1995.00",
+    "54639732.73"
+   ]
+  },
+  "class": "row count 0 vs 4",
+  "equal_if_trailing_stripped": false,
+  "equal_if_numerics_2dp": false
+ },
+ {
+  "q": "q08",
+  "ordered": true,
+  "runs_ms": [
+   43.29014500035555,
+   44.64264299986098,
+   45.421030999932555,
+   47.63086299954011,
+   58.17057400054182
+  ],
+  "status": "ok",
+  "warm_ms": 41.896288999851095,
+  "rows": 0,
+  "cols": [
+   "o_year",
+   "mkt_share"
+  ],
+  "types": [
+   "BIGINT",
+   "DOUBLE"
+  ],
+  "rows_hash": "4f53cda18c2baa0c",
+  "stable_rowcount": true,
+  "min_ms": 43.29014500035555,
+  "median_ms": 45.421030999932555,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "o_year",
+   "mkt_share"
+  ],
+  "equal": false,
+  "first_diff": {
+   "index": 0,
+   "duckdb": "<missing>",
+   "reference": [
+    "1995.00",
+    "0.03"
+   ]
+  },
+  "class": "row count 0 vs 2",
+  "equal_if_trailing_stripped": false,
+  "equal_if_numerics_2dp": false
+ },
+ {
+  "q": "q09",
+  "ordered": true,
+  "runs_ms": [
+   151.58162399984576,
+   159.75875100048142,
+   182.88020499949198,
+   153.92924299976585,
+   149.43326000047819
+  ],
+  "status": "ok",
+  "warm_ms": 179.58053900019877,
+  "rows": 175,
+  "cols": [
+   "nation",
+   "o_year",
+   "sum_profit"
+  ],
+  "types": [
+   "VARCHAR",
+   "BIGINT",
+   "DECIMAL(38,4)"
+  ],
+  "rows_hash": "4a44c2d5c53da062",
+  "stable_rowcount": true,
+  "min_ms": 149.43326000047819,
+  "median_ms": 153.92924299976585,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "nation",
+   "o_year",
+   "sum_profit"
+  ],
+  "equal": false,
+  "first_diff": {
+   "index": 0,
+   "duckdb": [
+    "ALGERIA                  ",
+    "1998",
+    "27136900.18"
+   ],
+   "reference": [
+    "ALGERIA                  ",
+    "1998.00",
+    "27136900.18"
+   ]
+  },
+  "class": "numeric value (differs beyond rounding)",
+  "equal_if_trailing_stripped": false,
+  "equal_if_numerics_2dp": false
+ },
+ {
+  "q": "q10",
+  "ordered": true,
+  "runs_ms": [
+   116.82091500006209,
+   122.04932799977541,
+   119.84327200025291,
+   135.7061930002601,
+   138.09613099965645
+  ],
+  "status": "ok",
+  "warm_ms": 119.9779700000363,
+  "rows": 20,
+  "cols": [
+   "c_custkey",
+   "c_name",
+   "revenue",
+   "c_acctbal",
+   "n_name",
+   "c_address",
+   "c_phone",
+   "c_comment"
+  ],
+  "types": [
+   "INTEGER",
+   "VARCHAR",
+   "DECIMAL(38,4)",
+   "DECIMAL(15,2)",
+   "VARCHAR",
+   "VARCHAR",
+   "VARCHAR",
+   "VARCHAR"
+  ],
+  "rows_hash": "f3d0a32382efd564",
+  "stable_rowcount": true,
+  "min_ms": 116.82091500006209,
+  "median_ms": 122.04932799977541,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "c_custkey",
+   "c_name",
+   "revenue",
+   "c_acctbal",
+   "n_name",
+   "c_address",
+   "c_phone",
+   "c_comment"
+  ],
+  "equal": true,
+  "class": null
+ },
+ {
+  "q": "q11",
+  "ordered": true,
+  "runs_ms": [
+   19.879018000210635,
+   18.977898000230198,
+   19.860892999531643,
+   20.100609000110126,
+   23.87829300005251
+  ],
+  "status": "ok",
+  "warm_ms": 24.06410000003234,
+  "rows": 0,
+  "cols": [
+   "ps_partkey",
+   "value"
+  ],
+  "types": [
+   "INTEGER",
+   "DECIMAL(38,2)"
+  ],
+  "rows_hash": "4f53cda18c2baa0c",
+  "stable_rowcount": true,
+  "min_ms": 18.977898000230198,
+  "median_ms": 19.879018000210635,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "ps_partkey",
+   "value"
+  ],
+  "equal": false,
+  "first_diff": {
+   "index": 0,
+   "duckdb": "<missing>",
+   "reference": [
+    "129760",
+    "17538456.86"
+   ]
+  },
+  "class": "row count 0 vs 1048",
+  "equal_if_trailing_stripped": false,
+  "equal_if_numerics_2dp": false
+ },
+ {
+  "q": "q12",
+  "ordered": true,
+  "runs_ms": [
+   64.03401300030964,
+   60.63636399994721,
+   60.16978899970127,
+   63.671952000731835,
+   64.61089100048412
+  ],
+  "status": "ok",
+  "warm_ms": 73.50313100050698,
+  "rows": 0,
+  "cols": [
+   "l_shipmode",
+   "high_line_count",
+   "low_line_count"
+  ],
+  "types": [
+   "VARCHAR",
+   "HUGEINT",
+   "HUGEINT"
+  ],
+  "rows_hash": "4f53cda18c2baa0c",
+  "stable_rowcount": true,
+  "min_ms": 60.16978899970127,
+  "median_ms": 63.671952000731835,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "l_shipmode",
+   "high_line_count",
+   "low_line_count"
+  ],
+  "equal": false,
+  "first_diff": {
+   "index": 0,
+   "duckdb": "<missing>",
+   "reference": [
+    "MAIL      ",
+    "6202",
+    "9324"
+   ]
+  },
+  "class": "row count 0 vs 2",
+  "equal_if_trailing_stripped": false,
+  "equal_if_numerics_2dp": false
+ },
+ {
+  "q": "q13",
+  "ordered": true,
+  "runs_ms": [
+   147.32788799938135,
+   135.1240340000004,
+   131.44506699973135,
+   127.4148789998435,
+   128.06819600064046
+  ],
+  "status": "ok",
+  "warm_ms": 146.05055999982142,
+  "rows": 42,
+  "cols": [
+   "c_count",
+   "custdist"
+  ],
+  "types": [
+   "BIGINT",
+   "BIGINT"
+  ],
+  "rows_hash": "6f5f793c017b24ac",
+  "stable_rowcount": true,
+  "min_ms": 127.4148789998435,
+  "median_ms": 131.44506699973135,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "c_count",
+   "custdist"
+  ],
+  "equal": true,
+  "class": null
+ },
+ {
+  "q": "q14",
+  "ordered": false,
+  "runs_ms": [
+   46.188301000256615,
+   47.99592400013353,
+   51.06179599988536,
+   52.57505099962145,
+   63.47255899981974
+  ],
+  "status": "ok",
+  "warm_ms": 51.42538899963256,
+  "rows": 1,
+  "cols": [
+   "promo_revenue"
+  ],
+  "types": [
+   "DOUBLE"
+  ],
+  "rows_hash": "c55b1ac5e5589a1f",
+  "stable_rowcount": true,
+  "min_ms": 46.188301000256615,
+  "median_ms": 51.06179599988536,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "promo_revenue"
+  ],
+  "equal": true,
+  "class": null
+ },
+ {
+  "q": "q15",
+  "ordered": true,
+  "runs_ms": [
+   51.72230700009095,
+   54.97065500003373,
+   52.30508400018152,
+   48.66516299989598,
+   62.052782000137086
+  ],
+  "status": "ok",
+  "warm_ms": 59.26358299984713,
+  "rows": 1,
+  "cols": [
+   "s_suppkey",
+   "s_name",
+   "s_address",
+   "s_phone",
+   "total_revenue"
+  ],
+  "types": [
+   "INTEGER",
+   "VARCHAR",
+   "VARCHAR",
+   "VARCHAR",
+   "DECIMAL(38,4)"
+  ],
+  "rows_hash": "66d538ecdc167f7e",
+  "stable_rowcount": true,
+  "min_ms": 48.66516299989598,
+  "median_ms": 52.30508400018152,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "s_suppkey",
+   "s_name",
+   "s_address",
+   "s_phone",
+   "total_revenue"
+  ],
+  "equal": true,
+  "class": null
+ },
+ {
+  "q": "q16",
+  "ordered": true,
+  "runs_ms": [
+   61.080897000465484,
+   56.039473000055295,
+   53.742787999908614,
+   61.90553099986573,
+   59.29633499999909
+  ],
+  "status": "ok",
+  "warm_ms": 62.0928210000784,
+  "rows": 19086,
+  "cols": [
+   "p_brand",
+   "p_type",
+   "p_size",
+   "supplier_cnt"
+  ],
+  "types": [
+   "VARCHAR",
+   "VARCHAR",
+   "INTEGER",
+   "BIGINT"
+  ],
+  "rows_hash": "593b190658225b4a",
+  "stable_rowcount": true,
+  "min_ms": 53.742787999908614,
+  "median_ms": 59.29633499999909,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "p_brand",
+   "p_type",
+   "p_size",
+   "supplier_cnt"
+  ],
+  "equal": false,
+  "first_diff": {
+   "index": 109,
+   "duckdb": [
+    "Brand#45  ",
+    "LARGE BRUSHED COPPER",
+    "36",
+    "20"
+   ],
+   "reference": [
+    "Brand#51  ",
+    "ECONOMY BRUSHED BRASS",
+    "49",
+    "20"
+   ]
+  },
+  "class": "row count 19086 vs 18314",
+  "equal_if_trailing_stripped": false,
+  "equal_if_numerics_2dp": false
+ },
+ {
+  "q": "q17",
+  "ordered": false,
+  "runs_ms": [
+   29.96427499965648,
+   33.35291899929871,
+   24.989694000396412,
+   24.05193100003089,
+   25.15172299990809
+  ],
+  "status": "ok",
+  "warm_ms": 59.24913800026843,
+  "rows": 1,
+  "cols": [
+   "avg_yearly"
+  ],
+  "types": [
+   "DOUBLE"
+  ],
+  "rows_hash": "0b99263f4bec935e",
+  "stable_rowcount": true,
+  "min_ms": 24.05193100003089,
+  "median_ms": 25.15172299990809,
+  "ref": "Mason",
+  "cols_match": true,
+  "ref_cols": [
+   "avg_yearly"
+  ],
+  "equal": false,
+  "first_diff": {
+   "index": 0,
+   "duckdb": [
+    null
+   ],
+   "reference": [
+    "348406.05"
+   ]
+  },
+  "class": "other text value",
+  "equal_if_trailing_stripped": false,
+  "equal_if_numerics_2dp": false
+ },
+ {
+  "q": "q18",
+  "ordered": true,
+  "runs_ms": [
+   109.94471599951794,
+   110.2000640003098,
+   96.02238800016494,
+   111.83056200025021,
+   99.15004999947996
+  ],
+  "status": "ok",
+  "warm_ms": 108.75253499943938,
+  "rows": 57,
+  "cols": [
+   "c_name",
+   "c_custkey",
+   "o_orderkey",
+   "o_orderdate",
+   "o_totalprice",
+   "sum(l_quantity)"
+  ],
+  "types": [
+   "VARCHAR",
+   "INTEGER",
+   "BIGINT",
+   "DATE",
+   "DECIMAL(15,2)",
+   "DECIMAL(38,2)"
+  ],
+  "rows_hash": "4a8cc4ea60e8935c",
+  "stable_rowcount": true,
+  "min_ms": 96.02238800016494,
+  "median_ms": 109.94471599951794,
+  "ref": "heap",
+  "cols_match": false,
+  "ref_cols": [
+   "c_name",
+   "c_custkey",
+   "o_orderkey",
+   "o_orderdate",
+   "o_totalprice",
+   "sum"
+  ],
+  "equal": true,
+  "class": null
+ },
+ {
+  "q": "q19",
+  "ordered": false,
+  "runs_ms": [
+   56.518467999921995,
+   54.80265599999257,
+   60.59501599975192,
+   49.67683700033376,
+   48.108732999935455
+  ],
+  "status": "ok",
+  "warm_ms": 53.6256700006561,
+  "rows": 1,
+  "cols": [
+   "revenue"
+  ],
+  "types": [
+   "DECIMAL(38,4)"
+  ],
+  "rows_hash": "0b99263f4bec935e",
+  "stable_rowcount": true,
+  "min_ms": 48.108732999935455,
+  "median_ms": 54.80265599999257,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "revenue"
+  ],
+  "equal": false,
+  "first_diff": {
+   "index": 0,
+   "duckdb": [
+    null
+   ],
+   "reference": [
+    "3083843.06"
+   ]
+  },
+  "class": "other text value",
+  "equal_if_trailing_stripped": false,
+  "equal_if_numerics_2dp": false
+ },
+ {
+  "q": "q20",
+  "ordered": true,
+  "runs_ms": [
+   74.34351400024752,
+   84.4381639999483,
+   84.4941370005472,
+   91.75739100010105,
+   87.2437540001556
+  ],
+  "status": "ok",
+  "warm_ms": 78.14348499960033,
+  "rows": 0,
+  "cols": [
+   "s_name",
+   "s_address"
+  ],
+  "types": [
+   "VARCHAR",
+   "VARCHAR"
+  ],
+  "rows_hash": "4f53cda18c2baa0c",
+  "stable_rowcount": true,
+  "min_ms": 74.34351400024752,
+  "median_ms": 84.4941370005472,
+  "ref": "Mason",
+  "cols_match": true,
+  "ref_cols": [
+   "s_name",
+   "s_address"
+  ],
+  "equal": false,
+  "first_diff": {
+   "index": 0,
+   "duckdb": "<missing>",
+   "reference": [
+    "Supplier#000000020       ",
+    "iybAE,RmTymrZVYaFZva2SH,j"
+   ]
+  },
+  "class": "row count 0 vs 186",
+  "equal_if_trailing_stripped": false,
+  "equal_if_numerics_2dp": false
+ },
+ {
+  "q": "q21",
+  "ordered": true,
+  "runs_ms": [
+   67.71050299994386,
+   74.43467299981421,
+   79.7130239998296,
+   71.94171199989796,
+   79.02324899987434
+  ],
+  "status": "ok",
+  "warm_ms": 76.97004200053925,
+  "rows": 0,
+  "cols": [
+   "s_name",
+   "numwait"
+  ],
+  "types": [
+   "VARCHAR",
+   "BIGINT"
+  ],
+  "rows_hash": "4f53cda18c2baa0c",
+  "stable_rowcount": true,
+  "min_ms": 67.71050299994386,
+  "median_ms": 74.43467299981421,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "s_name",
+   "numwait"
+  ],
+  "equal": false,
+  "first_diff": {
+   "index": 0,
+   "duckdb": "<missing>",
+   "reference": [
+    "Supplier#000002829       ",
+    "20"
+   ]
+  },
+  "class": "row count 0 vs 100",
+  "equal_if_trailing_stripped": false,
+  "equal_if_numerics_2dp": false
+ },
+ {
+  "q": "q22",
+  "ordered": true,
+  "runs_ms": [
+   47.242983999240096,
+   54.0288430001965,
+   52.75168199932523,
+   53.833724000469374,
+   49.87821300073847
+  ],
+  "status": "ok",
+  "warm_ms": 49.202940999748535,
+  "rows": 7,
+  "cols": [
+   "cntrycode",
+   "numcust",
+   "totacctbal"
+  ],
+  "types": [
+   "VARCHAR",
+   "BIGINT",
+   "DECIMAL(38,2)"
+  ],
+  "rows_hash": "aaba25a44275ff9b",
+  "stable_rowcount": true,
+  "min_ms": 47.242983999240096,
+  "median_ms": 52.75168199932523,
+  "ref": "heap",
+  "cols_match": true,
+  "ref_cols": [
+   "cntrycode",
+   "numcust",
+   "totacctbal"
+  ],
+  "equal": true,
+  "class": null
+ }
+]

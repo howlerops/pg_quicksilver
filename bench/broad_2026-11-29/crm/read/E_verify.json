@@ -1,0 +1,74 @@
+{
+ "label": "E",
+ "primary_lsn": "4/EFAE93F0",
+ "standby_caught_up_s": 0.0,
+ "tables": {
+  "crm.users": {
+   "heap_count": 200,
+   "mirror_count": 200,
+   "explain": "Custom Scan (QuicksilverRoute)  (cost=5.50..5.51 rows=1 width=8) |   Quicksilver: mirror |   Quicksilver Reason: quicksilver.route = mirror |   Mirror Plan:  | \u256d\u2500 Column Data Scan \u2500\u256e | \u2502 ~1 row             \u2502 | \u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f |  |   ->  Aggregate  (cost=5.50..5.51 rows=1 width=8) |         ->  Seq Scan on users  (cost=0.00..5.00 rows=200 width=0)",
+   "route_mirror": true,
+   "equal": true
+  },
+  "crm.accounts": {
+   "heap_count": 200000,
+   "mirror_count": 200000,
+   "explain": "Custom Scan (QuicksilverRoute)  (cost=29815.89..29815.90 rows=1 width=8) |   Quicksilver: mirror |   Quicksilver Reason: quicksilver.route = mirror |   Mirror Plan:  | \u256d\u2500 Column Data Scan \u2500\u256e | \u2502 ~1 row             \u2502 | \u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f |  |   ->  Finalize Aggregate  (cost=29815.89..29815.90 rows=1 width=8) |         ->  Gather  (cost=29815.68..29815.89 rows=2 width=8) |               Workers ",
+   "route_mirror": true,
+   "equal": true
+  },
+  "crm.contacts": {
+   "heap_count": 759292,
+   "mirror_count": 759292,
+   "explain": "Custom Scan (QuicksilverRoute)  (cost=42805.53..42805.54 rows=1 width=8) |   Quicksilver: mirror |   Quicksilver Reason: quicksilver.route = mirror |   Mirror Plan:  | \u256d\u2500 Column Data Scan \u2500\u256e | \u2502 ~1 row             \u2502 | \u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f |  |   ->  Finalize Aggregate  (cost=42805.53..42805.54 rows=1 width=8) |         ->  Gather  (cost=42805.31..42805.52 rows=2 width=8) |               Workers ",
+   "route_mirror": true,
+   "equal": true,
+   "sum_lead_score": {
+    "heap": "30008522",
+    "mirror": "30008522",
+    "equal": true
+   }
+  },
+  "crm.opportunities": {
+   "heap_count": 300000,
+   "mirror_count": 300000,
+   "explain": "Custom Scan (QuicksilverRoute)  (cost=25676.73..25676.74 rows=1 width=8) |   Quicksilver: mirror |   Quicksilver Reason: quicksilver.route = mirror |   Mirror Plan:  | \u256d\u2500 Column Data Scan \u2500\u256e | \u2502 ~1 row             \u2502 | \u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f |  |   ->  Finalize Aggregate  (cost=25676.73..25676.74 rows=1 width=8) |         ->  Gather  (cost=25676.51..25676.72 rows=2 width=8) |               Workers ",
+   "route_mirror": true,
+   "equal": true,
+   "sum_amount": {
+    "heap": "40298949113.64",
+    "mirror": "40298949113.64",
+    "equal": true
+   }
+  },
+  "crm.activities": {
+   "heap_count": 3721556,
+   "mirror_count": 3721556,
+   "explain": "Custom Scan (QuicksilverRoute)  (cost=56075.53..56075.54 rows=1 width=8) |   Quicksilver: mirror |   Quicksilver Reason: quicksilver.route = mirror |   Mirror Plan:  | \u256d\u2500 Column Data Scan \u2500\u256e | \u2502 ~1 row             \u2502 | \u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f |  |   ->  Finalize Aggregate  (cost=56075.53..56075.54 rows=1 width=8) |         ->  Gather  (cost=56075.31..56075.52 rows=2 width=8) |               Workers ",
+   "route_mirror": true,
+   "equal": true
+  },
+  "crm.opportunity_stage_history": {
+   "heap_count": 1141062,
+   "mirror_count": 1141062,
+   "explain": "Custom Scan (QuicksilverRoute)  (cost=21474.76..21474.77 rows=1 width=8) |   Quicksilver: mirror |   Quicksilver Reason: quicksilver.route = mirror |   Mirror Plan:  | \u256d\u2500 Column Data Scan \u2500\u256e | \u2502 ~1 row             \u2502 | \u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f |  |   ->  Finalize Aggregate  (cost=21474.76..21474.77 rows=1 width=8) |         ->  Gather  (cost=21474.55..21474.76 rows=2 width=8) |               Workers ",
+   "route_mirror": true,
+   "equal": true
+  },
+  "crm.tags": {
+   "heap_count": 4497,
+   "mirror_count": 4497,
+   "explain": "Custom Scan (QuicksilverRoute)  (cost=101.21..101.22 rows=1 width=8) |   Quicksilver: mirror |   Quicksilver Reason: quicksilver.route = mirror |   Mirror Plan:  | \u256d\u2500 Column Data Scan \u2500\u256e | \u2502 ~1 row             \u2502 | \u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f |  |   ->  Aggregate  (cost=101.21..101.22 rows=1 width=8) |         ->  Seq Scan on tags  (cost=0.00..89.97 rows=4497 width=0)",
+   "route_mirror": true,
+   "equal": true
+  },
+  "crm.account_tags": {
+   "heap_count": 382883,
+   "mirror_count": 382883,
+   "explain": "Custom Scan (QuicksilverRoute)  (cost=6289.24..6289.25 rows=1 width=8) |   Quicksilver: mirror |   Quicksilver Reason: quicksilver.route = mirror |   Mirror Plan:  | \u256d\u2500 Column Data Scan \u2500\u256e | \u2502 ~1 row             \u2502 | \u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f |  |   ->  Finalize Aggregate  (cost=6289.24..6289.25 rows=1 width=8) |         ->  Gather  (cost=6289.02..6289.23 rows=2 width=8) |               Workers Planne",
+   "route_mirror": true,
+   "equal": true
+  }
+ },
+ "all_equal": true
+}

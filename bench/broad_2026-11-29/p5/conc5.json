@@ -1,0 +1,102 @@
+{
+ "qs": {
+  "count_by_status": {
+   "rounds": [
+    {
+     "all_done_ms": 1726.4321659995403,
+     "client_mean_ms": 1571.31719099998,
+     "ok": true,
+     "error": null
+    },
+    {
+     "all_done_ms": 1713.1766789998437,
+     "client_mean_ms": 1521.8352124999,
+     "ok": true,
+     "error": null
+    },
+    {
+     "all_done_ms": 1579.87146799951,
+     "client_mean_ms": 1453.4836433999772,
+     "ok": true,
+     "error": null
+    }
+   ],
+   "median_all_done_ms": 1713.1766789998437,
+   "ok": true
+  },
+  "revenue_by_month_join": {
+   "rounds": [
+    {
+     "all_done_ms": 12583.840682999835,
+     "client_mean_ms": 12433.410361799906,
+     "ok": true,
+     "error": null
+    },
+    {
+     "all_done_ms": 12392.533551999804,
+     "client_mean_ms": 12309.838401999878,
+     "ok": true,
+     "error": null
+    },
+    {
+     "all_done_ms": 12104.352098000163,
+     "client_mean_ms": 11978.123508499993,
+     "ok": true,
+     "error": null
+    }
+   ],
+   "median_all_done_ms": 12392.533551999804,
+   "ok": true
+  }
+ },
+ "mason": {
+  "count_by_status": {
+   "rounds": [
+    {
+     "all_done_ms": 206.82699799999682,
+     "client_mean_ms": 178.41903999997157,
+     "ok": true,
+     "error": null
+    },
+    {
+     "all_done_ms": 191.0318259997439,
+     "client_mean_ms": 158.39295419973496,
+     "ok": true,
+     "error": null
+    },
+    {
+     "all_done_ms": 178.90520299988566,
+     "client_mean_ms": 149.37224269988292,
+     "ok": true,
+     "error": null
+    }
+   ],
+   "median_all_done_ms": 191.0318259997439,
+   "ok": true
+  },
+  "revenue_by_month_join": {
+   "rounds": [
+    {
+     "all_done_ms": 2033.1179849999899,
+     "client_mean_ms": 1349.0172640999845,
+     "ok": true,
+     "error": null
+    },
+    {
+     "all_done_ms": 1896.4277750001202,
+     "client_mean_ms": 1241.9677039999442,
+     "ok": true,
+     "error": null
+    },
+    {
+     "all_done_ms": 1996.4411609998933,
+     "client_mean_ms": 1330.7532857998012,
+     "ok": true,
+     "error": null
+    }
+   ],
+   "median_all_done_ms": 1996.4411609998933,
+   "ok": true
+  }
+ }
+}

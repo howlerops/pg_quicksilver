@@ -1,0 +1,41 @@
+{
+  "name": "p5",
+  "root": "/var/lib/postgresql/prof/mason",
+  "folder": "mason",
+  "config": "/var/lib/postgresql/prof/mason/.mason/config.json",
+  "demo": false,
+  "source": {
+    "name": "app",
+    "file": "/var/lib/postgresql/prof/mason/mason/sources/app.yml",
+    "url": "${DATABASE_URL}",
+    "database": "app",
+    "env": "DATABASE_URL=postgres://postgres@127.0.0.1:8300/app"
+  },
+  "roles": {
+    "file": "/var/lib/postgresql/prof/mason/mason/roles.yml",
+    "written": true
+  },
+  "generated": [],
+  "database": {
+    "url": "postgres://postgres@127.0.0.1:8300/app",
+    "from": null,
+    "version": "17.12 (Ubuntu 17.12-1.pgdg24.04+1)",
+    "tables": 10
+  },
+  "warnings": [],
+  "notes": [],
+  "next": [
+    {
+      "command": "mason start",
+      "what": "Mason in the background, for this folder"
+    },
+    {
+      "command": "mason tables",
+      "what": "the database's tables and their columns"
+    },
+    {
+      "command": "mason add <table>",
+      "what": "sync a table into Mason"
+    }
+  ]
+}
