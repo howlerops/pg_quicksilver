@@ -199,6 +199,14 @@ def run_upgrade(c, conn, label):
                          AND to_regprocedure('quicksilver.duck_recycles()') IS NOT NULL
                          AND to_regprocedure('quicksilver.decision_work()') IS NOT NULL"""),
          f"{label}: the 0.2 objects exist")
+    # report_starting is created by the upgrade script only when missing: it must exist, belong to
+    # the extension, and be closed to PUBLIC as in a fresh install
+    c.ok(scalar(conn, """SELECT to_regprocedure('quicksilver.report_starting(regclass)') IS NOT NULL
+                         AND EXISTS (SELECT 1 FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
+                                     WHERE e.extname = 'pg_quicksilver' AND d.deptype = 'e' AND d.classid = 'pg_proc'::regclass
+                                       AND d.objid = to_regprocedure('quicksilver.report_starting(regclass)')::oid)
+                         AND NOT has_function_privilege('public', 'quicksilver.report_starting(regclass)', 'EXECUTE')"""),
+         f"{label}: report_starting exists, is a member of the extension, PUBLIC has no EXECUTE")
     c.eq(problems(conn), [], f"{label}: no allowlist problems after the upgrade")
     c.eq(scalar(conn, "SELECT count(*) FROM quicksilver.allowlist WHERE kind = 'timezone_date'"), TIMEZONE_DATE_ROWS,
          f"{label}: {TIMEZONE_DATE_ROWS} timezone_date rows")

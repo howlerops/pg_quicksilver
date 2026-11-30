@@ -111,3 +111,4 @@ DEALLOCATE qt;
 -- the registry follows the schemas
 DROP SCHEMA qtr CASCADE;
 DROP SCHEMA qtrm CASCADE;
+SELECT quicksilver.prune() \g /dev/null

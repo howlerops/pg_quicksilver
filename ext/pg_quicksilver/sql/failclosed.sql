@@ -242,6 +242,21 @@ INSERT INTO quicksilver.allowlist (kind, ident, options, verified_by) VALUES ('o
 SELECT * FROM quicksilver.allowlist_problems();
 SELECT b FROM qt.h WHERE ts < now() AND id = 1;
 DELETE FROM quicksilver.allowlist WHERE verified_by = 'regression test';
+-- an option this library does not know: the row is not loaded, the problem is reported, and the
+-- construct it names stays on the heap
+INSERT INTO quicksilver.allowlist (kind, ident, options, verified_by)
+  VALUES ('operator', '&(integer,integer)', '{cmp,some_future_option}', 'regression test');
+SELECT * FROM quicksilver.allowlist_problems();
+SELECT b FROM qt.h WHERE a & 3 >= 0 AND id = 1;
+:last
+DELETE FROM quicksilver.allowlist WHERE verified_by = 'regression test';
+-- the same row without the unknown option admits the construct: the option is what refused it
+INSERT INTO quicksilver.allowlist (kind, ident, options, verified_by)
+  VALUES ('operator', '&(integer,integer)', '{cmp}', 'regression test');
+SELECT * FROM quicksilver.allowlist_problems();
+SELECT b FROM qt.h WHERE a & 3 >= 0 AND id = 1;
+:last
+DELETE FROM quicksilver.allowlist WHERE verified_by = 'regression test';
 
 DROP SCHEMA qt, qtm, qt2 CASCADE;
 SELECT quicksilver.prune();

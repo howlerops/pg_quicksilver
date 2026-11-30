@@ -2132,6 +2132,14 @@ reported. Before, an unknown option was ignored: a library older than the rows i
 would have admitted the construct without that option's check. Libraries before this one
 still do, which is why the upgrade is run only after every node has the new library.
 
+Observed live on a cluster installed from a 0.1 script, with the 0.2 library and sidecar:
+the sidecar keeps mirroring and reporting, with one exception. While any table is
+starting, its reporter calls `quicksilver.report_starting`, which 0.1 does not have; the
+call fails, the reporter reconnects, and that tick's position reports are lost for every
+table. Answers stay correct (the heap answers), at a cost in freshness that lasts until
+`ALTER EXTENSION pg_quicksilver UPDATE` is run. That the reporter picks the function up
+after the update without a sidecar restart is read from the code, not observed.
+
 ### Keys
 
 A boolean primary key was spelled `true`/`false` on one path and `t`/`f` on another, so an
