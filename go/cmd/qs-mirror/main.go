@@ -463,6 +463,16 @@ func clearStaleSyncSlots(ctx context.Context, o options, log *slog.Logger) error
 	return err
 }
 
+// emptyStandbyWait reports whether the primary's synchronized_standby_slots, as
+// SHOW returns it, names no standby at all. It is the condition warnStaleSyncSlots
+// reports. Only a replica runs that check (runMirror), and a replica is by
+// definition a standby of this primary, so the setting is needed whenever this
+// returns true. Whether the value is right is not decided here: a name that
+// does not exist is the other failure, and that one is reported separately.
+func emptyStandbyWait(raw string) bool {
+	return strings.TrimSpace(raw) == ""
+}
+
 // warnStaleSyncSlots says out loud when the PRIMARY is configured to hold
 // logical decoding back for a slot that does not exist.
 //
@@ -487,7 +497,19 @@ func warnStaleSyncSlots(ctx context.Context, conn *pgx.Conn, slot string, log *s
 	if err := conn.QueryRow(ctx, "SHOW synchronized_standby_slots").Scan(&raw); err != nil {
 		return // not fatal: this is a diagnostic, not a dependency
 	}
-	if strings.TrimSpace(raw) == "" {
+	if emptyStandbyWait(raw) {
+		// The opposite hazard to the one above, and no error either. The
+		// primary decodes for this slot without waiting for any standby, so
+		// after a failover the promoted standby can lack transactions this
+		// mirror has already applied (docs/15). Not a stale name: nothing is
+		// named at all. Measured with pg_recvlogical in place of the sidecar:
+		// the consumer held 200 rows the promoted standby never had.
+		log.Warn("synchronized_standby_slots is empty on the primary: no standby holds "+
+			"logical decoding back, so after a failover this mirror can hold transactions "+
+			"the promoted standby never received, and resume past them",
+			"slot", slot,
+			"fix", "on the primary: ALTER SYSTEM SET synchronized_standby_slots = '<physical slot of each standby>' "+
+				"(the slots CNPG creates for the standbys), then SELECT pg_reload_conf(); name only slots that exist")
 		return
 	}
 	var missing []string

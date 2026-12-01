@@ -111,6 +111,22 @@ slot-loss-vs-silence. Three times now:
 Clearing the GUC makes the run converge, which is the proof that this — and not
 slot sync itself — was the failure.
 
+### The empty value (measured 2026-12-01)
+
+The opposite mistake has no error either. The sidecar's slot is a failover slot, on the
+primary, one per Pod. With `synchronized_standby_slots` empty the primary decodes for it
+without waiting for any standby. Measured on PostgreSQL 17.12 with `pg_recvlogical` in
+place of the sidecar: the standby's walsender was frozen, 200 rows were committed, the
+primary was killed and the standby promoted. The consumer held ids 1..300; the new
+primary had 1..100. With the standby's physical slot named, the consumer held 1..100 and
+nothing diverged.
+
+The synced slot does survive the promotion and can be consumed. Its confirmed position is
+then behind what the consumer applied, and the first commit on the new primary had a
+commit LSN below the consumer's applied position: a mirror that resumes by LSN alone
+would skip it. The plugin neither sets nor checks the setting; the sidecar logs a WARN
+when it is empty. The experiment used failover slots only, and did not run the sidecar.
+
 ### Product consequences
 
 1. **Promotion must reset `synchronized_standby_slots` on the new primary** to

@@ -545,7 +545,8 @@ is a configuration error instead, because the mirror cannot create its slots.
 
 | Setting | Value | Why | If missing |
 |---|---|---|---|
-| `sync_replication_slots` | `"on"` | the standby keeps a synced copy of each Pod's slot (docs/14, docs/15). A promoted Pod still drops its own slot and takes a new snapshot when it mirrors again ("Orphaned per-Pod slots"): the per-Pod design does not resume across a failover | warning |
+| `sync_replication_slots` | `"on"` | the standby keeps a synced copy of each Pod's slot (docs/14, docs/15). A promoted Pod drops its own slot and takes a new snapshot when it mirrors again ("Orphaned per-Pod slots"). The other Pods resume from the synced copies of their slots on the new primary | warning |
+| `synchronized_standby_slots` | the physical slot names of the standbys (the slots CloudNativePG creates for them) | without it the primary decodes for a mirror's slot without waiting for any standby, so after a failover a mirror can hold transactions the promoted standby never received (docs/15, "The empty value") | not set or checked by the plugin: the sidecar logs a WARN at each start when it is empty. Name only slots that exist; a missing name stalls decoding |
 | `hot_standby_feedback` | `"on"` | a vacuum on the primary does not cancel a query on a replica (docs/30 for the standby side) | warning |
 | `max_replication_slots` | at least instances + 4 | one slot per mirroring replica, plus headroom | warning if the default 32 is too small; **error** if set lower |
 | `max_wal_senders` | at least 2 × instances + 4 | each mirroring standby is a logical walsender, and each standby is a physical one | warning; PostgreSQL's default is 10, which covers six instances |

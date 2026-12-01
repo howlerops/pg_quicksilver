@@ -2183,9 +2183,10 @@ leaves the janitor eleven missed refreshes of margin: about 78 KB an hour became
 
 - The exact-position rule for a waiting statement, above.
 - Slow ticks under sustained writes.
-- `synchronized_standby_slots` is listed as required in docs/15, is not checked by the
-  plugin and is missing from docs/16's settings table; without it the sidecar can run
-  ahead of the standby. Whether a synced slot survives a promotion was not tested.
+- `synchronized_standby_slots` is not set or checked by the plugin; the sidecar now warns
+  when it is empty and docs/16 lists it. A synced failover slot does survive a promotion
+  and the other replicas resume from it (docs/15, "The empty value", measured). With the
+  setting empty, a mirror can hold transactions the promoted standby never received.
 - A mixed-version rollout, a downgrade, and dump and restore of an upgraded database.
 - The plugin cannot report the SQL version: it never connects to PostgreSQL.
 - Everything under "Not done" in the section above that is not listed here as closed.
