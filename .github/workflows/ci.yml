@@ -639,6 +639,11 @@ jobs:
       - name: make installcheck
         run: make -C ext/pg_quicksilver installcheck PPORT=5580
 
+      # DuckDB prunes row groups for a time value bound as a parameter, as for a literal (a folded
+      # now() reaches the mirror that way). Needs no cluster: DuckDB in-process, as above.
+      - name: pruning with a bound time parameter
+        run: python3 -I ext/pg_quicksilver/validate/real/prune_guard.py
+
       # An existing 0.1 of each of the three shapes it has had, upgraded to 0.2 with
       # ALTER EXTENSION UPDATE (validate/upgrade). Each shape's script is put in the extension
       # directory for one CREATE EXTENSION, which only root may write, hence sudo.

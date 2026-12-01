@@ -2101,8 +2101,14 @@ cursor: each is answered by the mirror and equals the heap in the same transacti
 `validate/real/prepared_now.py` runs a dashboard statement twenty times with a driver's
 default auto-prepare: 14 of 20 answered by the mirror before, 20 of 20 after.
 
-Not shown: that DuckDB prunes files as well with a parameter as with a constant (the
-timings on 1M rows could not tell), and `CURRENT_DATE` across a real midnight.
+Pruning is not lost (checked 2026-12-01). On an 8M-row table a routed statement over the
+last 1% of the time range read one file and 12,880 bytes of Parquet as a literal, as a
+folded `now()`, and on each of ten executions of a prepared statement; a 30% control
+read two files and 294,876 bytes (counted with strace on the backend). In DuckDB itself a
+bound timestamp scans the same row groups as the literal (`validate/real/prune_guard.py`,
+run in CI). The routed path has no committed guard: the extension's end-of-statement
+probe overwrites DuckDB's profile. Not shown: `CURRENT_DATE` across a real midnight, and
+file pruning across many files (the sidecar had compacted the table into two).
 `CURRENT_DATE - interval` compared with a `timestamptz` column is still not routed; the
 form with an explicit cast is.
 
