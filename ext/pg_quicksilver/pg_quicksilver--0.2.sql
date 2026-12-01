@@ -127,7 +127,19 @@ CREATE TABLE quicksilver.allowlist (
 REVOKE ALL ON quicksilver.mirrors, quicksilver.allowlist, quicksilver.lakes FROM PUBLIC;
 SELECT pg_catalog.pg_extension_config_dump('quicksilver.lakes', '');
 SELECT pg_catalog.pg_extension_config_dump('quicksilver.mirrors', '');
-SELECT pg_catalog.pg_extension_config_dump('quicksilver.allowlist', '');
+-- The allowlist is configuration, so pg_dump carries its rows. But CREATE EXTENSION seeds the
+-- shipped rows again when a dump is restored, so a dump must carry only the operator's rows:
+-- those whose key is not shipped. allowlist_shipped lists the keys this release seeds (filled at
+-- the end of this script). Without the condition a restore fails on the first shipped row
+-- (duplicate key), and the operator's rows are lost with it (validate/upgrade/skew_test.py case 3).
+CREATE TABLE quicksilver.allowlist_shipped (
+    kind   text NOT NULL,
+    ident  text NOT NULL,
+    PRIMARY KEY (kind, ident)
+);
+REVOKE ALL ON quicksilver.allowlist_shipped FROM PUBLIC;
+SELECT pg_catalog.pg_extension_config_dump('quicksilver.allowlist',
+    'WHERE NOT EXISTS (SELECT 1 FROM quicksilver.allowlist_shipped s WHERE s.kind = allowlist.kind AND s.ident = allowlist.ident)');
 
 CREATE FUNCTION quicksilver._changed() RETURNS trigger
     AS 'MODULE_PATHNAME', 'qs_changed' LANGUAGE C;
@@ -139,6 +151,14 @@ CREATE TRIGGER mirrors_changed AFTER INSERT OR DELETE OR TRUNCATE ON quicksilver
     FOR EACH STATEMENT EXECUTE FUNCTION quicksilver._changed();
 CREATE TRIGGER mirrors_updated AFTER UPDATE OF heap, mirror, max_lag_bytes, enabled, finite_columns ON quicksilver.mirrors
     FOR EACH STATEMENT EXECUTE FUNCTION quicksilver._changed();
+-- A dump carries the registry's durable applied_lsn (the lines above), and a restore must not
+-- bring one into another cluster: on a standby the router takes it as a floor (qs_load_mirrors,
+-- and the Max with the report). A row that is inserted starts with none; the sidecar's
+-- registration never sets it. validate/upgrade/skew_test.py case 3.
+CREATE FUNCTION quicksilver.registry_row_fresh() RETURNS trigger
+    LANGUAGE plpgsql AS $$ BEGIN NEW.applied_lsn := NULL; RETURN NEW; END $$;
+CREATE TRIGGER mirrors_fresh BEFORE INSERT ON quicksilver.mirrors
+    FOR EACH ROW EXECUTE FUNCTION quicksilver.registry_row_fresh();
 CREATE TRIGGER lakes_changed AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON quicksilver.lakes
     FOR EACH STATEMENT EXECUTE FUNCTION quicksilver._changed();
 CREATE TRIGGER allowlist_changed AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON quicksilver.allowlist
@@ -1113,3 +1133,7 @@ REVOKE ALL ON quicksilver.join_domains FROM PUBLIC;
 SELECT pg_catalog.pg_extension_config_dump('quicksilver.join_domains', '');
 CREATE TRIGGER join_domains_changed AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON quicksilver.join_domains
     FOR EACH STATEMENT EXECUTE FUNCTION quicksilver._changed();
+
+-- The keys this release seeds, as they are after the seed above (see allowlist_shipped).
+INSERT INTO quicksilver.allowlist_shipped (kind, ident)
+SELECT kind, ident FROM quicksilver.allowlist;

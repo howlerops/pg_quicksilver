@@ -618,6 +618,36 @@ func (e *extLink) lsns() map[string]string {
 // statement may wait for; 0/0 would say the table is halted or not published.
 const pendingReport = "pending"
 
+// startingSupported asks the local server whether quicksilver.report_starting exists.
+func startingSupported(ctx context.Context, conn *pgx.Conn) (bool, error) {
+	var have bool
+	err := conn.QueryRow(ctx, `SELECT to_regprocedure('quicksilver.report_starting(regclass)') IS NOT NULL`).Scan(&have)
+	return have, err
+}
+
+// startingGate is what the reporter knows, on one connection, about report_starting. It is
+// asked once per connection, and asked again each time the answer was no, so the next pending
+// table after an ALTER EXTENSION UPDATE marks it without a reconnect or a sidecar restart. A
+// yes is kept for the connection's life: the function is not dropped under a running release.
+type startingGate struct{ present bool }
+
+// allow returns whether the function is present, asking check when it is not yet known to be.
+// An error is not kept: the next call asks again.
+func (g *startingGate) allow(check func() (bool, error)) (bool, error) {
+	if g.present {
+		return true, nil
+	}
+	have, err := check()
+	if err != nil {
+		return false, err
+	}
+	g.present = have
+	return have, nil
+}
+
+// reset forgets the answer, for a new connection.
+func (g *startingGate) reset() { g.present = false }
+
 // extStartingSQL marks the tables named (s, t) as starting: a report is coming.
 const extStartingSQL = `
 SELECT quicksilver.report_starting(c.oid)
@@ -648,6 +678,7 @@ func (e *extLink) run(ctx context.Context) {
 	var last map[string]string
 	var sentAt, absentAt time.Time
 	var lastErr string
+	var starting startingGate
 	tick := time.NewTicker(e.tick)
 	defer tick.Stop()
 	// After a nudge: look every millisecond for as long as the lake is still
@@ -706,6 +737,7 @@ func (e *extLink) run(ctx context.Context) {
 				continue
 			}
 			conn, absentAt, last = c, time.Time{}, nil
+			starting.reset()
 			if e.blankNeeded {
 				// The registered tables' reports, from before this process (blank.go).
 				// Until this succeeds the reporter does not send, so a failure is
@@ -745,8 +777,22 @@ func (e *extLink) run(ctx context.Context) {
 		var err error
 		if len(pSchemas) > 0 {
 			// Pending: a report is coming, so the mark is "starting" again (one call per
-			// table, so a table is never 0/0 on the way from its LSN to pending).
-			_, err = conn.Exec(rctx, extStartingSQL, pSchemas, pNames)
+			// table, so a table is never 0/0 on the way from its LSN to pending). An
+			// extension SQL older than 0.2 has no report_starting: the call would fail, and
+			// the failure would cost every table's report on this tick and every one after
+			// it. So the mark is skipped while the function is absent (startingGate).
+			var have bool
+			have, err = starting.allow(func() (bool, error) { return startingSupported(rctx, conn) })
+			switch {
+			case err != nil:
+			case have:
+				_, err = conn.Exec(rctx, extStartingSQL, pSchemas, pNames)
+			default:
+				e.say("no-starting", "the local extension has no quicksilver.report_starting (its SQL is "+
+					"older than this library): a table published past this node's replay is not marked "+
+					"starting, so it keeps its earlier report; the other tables keep reporting. ALTER "+
+					"EXTENSION pg_quicksilver UPDATE on the primary adds the mark")
+			}
 		}
 		if err == nil {
 			_, err = conn.Exec(rctx, extReportSQL, schemas, names, lsns)

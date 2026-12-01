@@ -208,6 +208,13 @@ def run_upgrade(c, conn, label):
                          AND NOT has_function_privilege('public', 'quicksilver.report_starting(regclass)', 'EXECUTE')"""),
          f"{label}: report_starting exists, is a member of the extension, PUBLIC has no EXECUTE")
     c.eq(problems(conn), [], f"{label}: no allowlist problems after the upgrade")
+    # the shipped keys, and the dump condition that leaves them out of a pg_dump (skew_test.py case 3)
+    c.eq(scalar(conn, "SELECT count(*) FROM quicksilver.allowlist_shipped"), SEED_0_2,
+         f"{label}: allowlist_shipped lists the {SEED_0_2} shipped keys")
+    c.ok(scalar(conn, """SELECT count(*) = 1 FROM pg_extension e, unnest(e.extconfig, e.extcondition) AS x(reloid, cond)
+                         WHERE e.extname = 'pg_quicksilver' AND x.reloid = 'quicksilver.allowlist'::regclass
+                           AND x.cond LIKE '%allowlist_shipped%'"""),
+         f"{label}: the allowlist's dump condition leaves the shipped rows out")
     c.eq(scalar(conn, "SELECT count(*) FROM quicksilver.allowlist WHERE kind = 'timezone_date'"), TIMEZONE_DATE_ROWS,
          f"{label}: {TIMEZONE_DATE_ROWS} timezone_date rows")
     c.eq(refused(conn, CTE), [], f"{label}: a CTE is not refused after the upgrade")
@@ -244,6 +251,11 @@ def check_fresh(c, args, conn, label, operated):
     fc, uc = catalog(fresh), catalog(conn)
     for k in CATALOG_QUERIES:
         c.eq(uc[k], fc[k], f"{label}: {k} equal to a fresh 0.2")
+    c.eq(scalar(conn, "SELECT count(*) FROM quicksilver.allowlist_shipped"),
+         scalar(fresh, "SELECT count(*) FROM quicksilver.allowlist_shipped"), f"{label}: allowlist_shipped equal in size to a fresh 0.2")
+    c.eq(rows(conn, "SELECT kind, ident FROM quicksilver.allowlist_shipped ORDER BY 1, 2"),
+         rows(fresh, "SELECT kind, ident FROM quicksilver.allowlist_shipped ORDER BY 1, 2"),
+         f"{label}: allowlist_shipped equal to a fresh 0.2's")
     fdata = allowlist(fresh)
     udata = allowlist(conn)
     if operated:

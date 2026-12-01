@@ -2138,13 +2138,28 @@ reported. Before, an unknown option was ignored: a library older than the rows i
 would have admitted the construct without that option's check. Libraries before this one
 still do, which is why the upgrade is run only after every node has the new library.
 
-Observed live on a cluster installed from a 0.1 script, with the 0.2 library and sidecar:
-the sidecar keeps mirroring and reporting, with one exception. While any table is
-starting, its reporter calls `quicksilver.report_starting`, which 0.1 does not have; the
-call fails, the reporter reconnects, and that tick's position reports are lost for every
-table. Answers stay correct (the heap answers), at a cost in freshness that lasts until
-`ALTER EXTENSION pg_quicksilver UPDATE` is run. That the reporter picks the function up
-after the update without a sidecar restart is read from the code, not observed.
+A 0.2 library and sidecar on 0.1 SQL (fixed 2026-12-01). The reporter called
+`quicksilver.report_starting` whenever a table was starting; no 0.1 script has it, so
+the call failed and took every table's position report with it, on every tick. The
+reporter now asks once per connection whether the function exists, skips the mark while
+it does not, and asks again on the next starting table, so the mark begins after
+`ALTER EXTENSION pg_quicksilver UPDATE` without a restart. Live (`validate/upgrade/
+skew_test.py`, run in CI): 180 errors and no reports before, 0 errors after. The re-check
+on a connection that stays open is covered by a unit test only.
+
+Dump and restore (fixed 2026-12-01). A dump carried every allowlist row, `CREATE
+EXTENSION` seeded the shipped ones again, and the restore failed on the first duplicate,
+losing the operator's rows. A dump now carries only rows whose key is not shipped
+(`quicksilver.allowlist_shipped`). A restored registry row also carried its
+`applied_lsn` from the other cluster, which a standby takes as a floor; an inserted row
+now starts with none, and the restored node answers from the heap until a sidecar
+reports.
+
+The 0.2 SQL replayed by a standby still on the old library: no crash, 14 routed answers
+equal to the heap. While a table is starting there, its reporter fails every tick (the
+old library has no such function) and its reports stop until the node runs the new
+library. Downgrade is drop and create at 0.1 under the old library; docs/16 lists what
+that loses.
 
 ### Keys
 
@@ -2193,7 +2208,9 @@ leaves the janitor eleven missed refreshes of margin: about 78 KB an hour became
   when it is empty and docs/16 lists it. A synced failover slot does survive a promotion
   and the other replicas resume from it (docs/15, "The empty value", measured). With the
   setting empty, a mirror can hold transactions the promoted standby never received.
-- A mixed-version rollout, a downgrade, and dump and restore of an upgraded database.
+- A shipped allowlist row that an operator deleted comes back after a dump and restore
+  (the deletion is not in the dump). `quicksilver.ddl_log` in a dump was not examined,
+  and no test restores `quicksilver.lakes`.
 - The plugin cannot report the SQL version: it never connects to PostgreSQL.
 - Everything under "Not done" in the section above that is not listed here as closed.
 

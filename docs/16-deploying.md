@@ -974,6 +974,24 @@ refused for it. There is no downgrade script.
 `quicksilver.unsafe_constructs('<statement>')` lists every construct that keeps a
 statement on the heap.
 
+Mixed versions. A 0.2 library on a database still at 0.1 SQL keeps reporting every table;
+a table that is starting is not marked so until the update runs (logged once per node). A
+standby still on the old library that replays the 0.2 SQL keeps answering correctly from
+its heap, but while a table is starting on it, its reports stop until it runs the 0.2
+library. So run the update only after every node has the new library.
+
+Going back. The only way to 0.1 is `pg_dump`, `DROP EXTENSION pg_quicksilver`, then
+`CREATE EXTENSION pg_quicksilver VERSION '0.1'` under the 0.1 library. That removes the
+operator's allowlist rows and deletions, the registry, the join domains and
+`quicksilver.lakes`. `quicksilver.ddl_log` and the lake files stay. Re-apply the
+operator's rows from the dump and restart every sidecar so it registers its tables again.
+
+Dump and restore. `pg_dump` carries the operator's allowlist rows and the registry;
+`CREATE EXTENSION` restores the shipped rows. A shipped row an operator deleted comes
+back after a restore: delete it again. The registry's applied position is cleared, so a
+restored node answers from the heap until a sidecar reports. Lake files are not in a
+dump; the sidecar rebuilds them.
+
 ### Before the base backup
 
 Run the harness's `duckdb.install_extension` step on the primary before a standby's base
