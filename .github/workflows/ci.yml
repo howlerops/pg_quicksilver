@@ -664,6 +664,12 @@ jobs:
             --sharedir "$(/usr/lib/postgresql/17/bin/pg_config --sharedir)/extension" \
             --sidecar /var/lib/postgresql/qsint/qs-mirror --cases 1,3
 
+      # A mirrored table dropped and created again under its name is a different relation, and
+      # the stream does not say so: the sidecar must re-snapshot it, stopped or running
+      # (validate/real/recreate_guard.py, on the cluster above; qs-verify must report a match).
+      - name: a mirrored table dropped and created again
+        run: sudo -E env "PATH=$PATH" python3 -I ext/pg_quicksilver/validate/real/recreate_guard.py
+
       - name: regression diffs, if any
         if: failure()
         run: |

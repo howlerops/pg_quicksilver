@@ -1179,7 +1179,15 @@ QS_BLOOM_COLUMNS=off
 
 ### Upgrading a mirror written by an older sidecar
 
-Nothing is rewritten on upgrade. Older files hold every integer as `BIGINT`,
+One thing is rebuilt. A mirror written before the sidecar recorded which relation its
+contents were read from (the source table's OID) cannot be shown to belong to the table
+now under that name, so the first start of the new sidecar re-snapshots every mirrored
+table once. Each table is not ready, and its statements are answered by the heap, until
+its snapshot is done; plan the upgrade for a quiet hour if the tables are large. After
+that a re-snapshot for this reason happens only when a table is dropped and created
+again under the same name.
+
+Nothing else is rewritten on upgrade. Older files hold every integer as `BIGINT`,
 every float as `DOUBLE`, `uuid` and `bytea` as text and unconstrained `numeric`
 as `DECIMAL(38,9)`; they stay as they are until the table's next base rewrite
 (compaction), and until then a table has both kinds of file. The view casts

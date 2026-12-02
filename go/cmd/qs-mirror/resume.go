@@ -108,6 +108,58 @@ func planTimeline(applied map[string]string, recorded map[string]uint32,
 	return out
 }
 
+// planIdentity decides, per table, whether the source relation under its name
+// is still the relation its contents were read from. recorded maps each table
+// to the OID its contents came from (mirror.State.Relation; zero when none was
+// recorded); current maps each table to the OID the source has under the name
+// now (zero when there is none, and then there is nothing to compare).
+//
+// It exists because the name is all the stream carries, and a table dropped
+// and created again under the same name is a different relation. The drop is
+// not in the stream at all (a DROP fires no ddl_command_end), and the publication
+// stops sending the table when it is dropped and does not send the new one until
+// the sidecar adds it again at its next start. So the rows written to the new
+// relation before that are never sent, while the slot moves on past them: the
+// mirror keeps the old relation's rows, misses the new one's, and says it is
+// caught up. A table whose identity is in doubt is re-snapshotted: the
+// snapshot is taken after the publication is repaired (ensurePublication runs
+// before the resume), so it holds every row the stream will not carry.
+func planIdentity(recorded, current map[string]uint32) []resnapshot {
+	var out []resnapshot
+	for table, cur := range current {
+		if cur == 0 {
+			continue
+		}
+		switch rec := recorded[table]; {
+		case rec == 0:
+			out = append(out, resnapshot{table,
+				"no source relation was recorded for its contents, so they cannot be shown to be of the relation now under that name"})
+		case rec != cur:
+			out = append(out, resnapshot{table, fmt.Sprintf(
+				"the source relation under that name is now OID %d, and the contents were read from OID %d: "+
+					"the table was dropped and created again, and the rows written to the new one were not streamed",
+				cur, rec)})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Table < out[j].Table })
+	return out
+}
+
+// relationReplaced is evolve's refusal, at a DDL barrier, to go on with a table
+// whose source relation has been replaced: the plan names the tables, and the
+// caller takes them out of service until the restart re-snapshots them.
+type relationReplaced struct {
+	plan []resnapshot
+}
+
+func (e *relationReplaced) Error() string {
+	parts := make([]string, 0, len(e.plan))
+	for _, r := range e.plan {
+		parts = append(parts, r.Table+": "+r.Reason)
+	}
+	return "a mirrored table's source relation was replaced; it will be re-snapshotted: " + strings.Join(parts, "; ")
+}
+
 // timelineVerdict says whether a position applied through LSN applied, decoded
 // on timeline recorded, can be resumed on a server now on timeline cur whose
 // history is forks. ok is true when it can; otherwise reason says why not.

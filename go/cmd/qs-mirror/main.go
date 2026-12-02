@@ -789,6 +789,8 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 		}
 		applied := make(map[string]string, len(tables))
 		recorded := make(map[string]uint32, len(tables))
+		relation := make(map[string]uint32, len(tables))
+		current := make(map[string]uint32, len(tables))
 		for q, t := range tables {
 			// A halted table's applied_lsn stopped when it halted, so the
 			// comparison would always say "re-snapshot" — which is the rebuild
@@ -798,10 +800,20 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 			}
 			applied[q] = t.State.AppliedLSN
 			recorded[q] = t.State.Timeline
+			// The relation the source has under the name now, and the one the
+			// contents were read from (planIdentity). Read here, before the plan.
+			rel, err := mirror.RelationOID(ctx, conn, q)
+			if err != nil {
+				return fmt.Errorf("cannot read the source relation of %s, so will not resume: %w", q, err)
+			}
+			current[q] = rel
+			relation[q] = t.State.Relation
 		}
 		// planResume compares with the slot; planTimeline with the server's
-		// history. A table either names is re-snapshotted, and says why.
-		plan := mergePlans(planResume(applied, confirmed), planTimeline(applied, recorded, cur, forks))
+		// history; planIdentity with the relation under each name. A table any of
+		// them names is re-snapshotted, and says why.
+		plan := mergePlans(mergePlans(planResume(applied, confirmed), planTimeline(applied, recorded, cur, forks)),
+			planIdentity(relation, current))
 		// The rebuilds an operator asked for go through the same path, for the
 		// same reason it exists: the stream resumes from the slot's older
 		// position, so the table needs a snapshot with an exact LSN floor.
@@ -1448,6 +1460,18 @@ func pump(
 			// an error; what comes back here is the catalog being unreadable
 			// or a manifest that could not be written.
 			if err := evolve(ctx, log, h, conn, tables); err != nil {
+				// A replaced relation takes its table out of service now, not at
+				// the restart: the next attempt re-snapshots it (resume.go). Until
+				// then the reporter may not vouch for it (awaitRebuild).
+				var rr *relationReplaced
+				if errors.As(err, &rr) {
+					for _, r := range rr.plan {
+						log.Error("source relation replaced; taking the table out of service until it is re-snapshotted",
+							"table", r.Table, "why", r.Reason)
+						h.SetHalted(r.Table, "waiting for a re-snapshot: "+r.Reason)
+						ext.awaitRebuild(r.Table, true)
+					}
+				}
 				return err
 			}
 			if noteHalted(log, h, tables) == 0 {
@@ -1574,6 +1598,25 @@ func evolve(
 	ctx context.Context, log *slog.Logger, h *health.Health,
 	conn *pgx.Conn, tables map[string]*mirror.Table,
 ) error {
+	// Identity first, for every table, before any is changed: a barrier that
+	// is the CREATE of a table dropped and created again has the same columns
+	// and key, so the column diff below cannot see it (planIdentity).
+	recorded := make(map[string]uint32, len(tables))
+	current := make(map[string]uint32, len(tables))
+	for qualified, t := range tables {
+		if t.Halted() != "" {
+			continue
+		}
+		rel, err := mirror.RelationOID(ctx, conn, qualified)
+		if err != nil {
+			return err
+		}
+		current[qualified] = rel
+		recorded[qualified] = t.State.Relation
+	}
+	if plan := planIdentity(recorded, current); len(plan) > 0 {
+		return &relationReplaced{plan: plan}
+	}
 	for qualified, t := range tables {
 		if t.Halted() != "" {
 			continue

@@ -2152,6 +2152,32 @@ A restart also no longer writes to the primary when it has nothing to say: the D
 capture function is rewritten only if it differs, and a claim younger than two heartbeats
 is left alone.
 
+### A table dropped and created again
+
+A mirrored table dropped and created again under the same name gave wrong routed answers,
+with `quicksilver.mirror_status()` showing the mirror as fresh. The new table is a
+different relation, and nothing told the sidecar: a `DROP` is not in the change stream,
+PostgreSQL takes a dropped table out of the publication and does not put the new one in,
+and the `CREATE` the sidecar does see has the same columns and key, so it looked like no
+change. The mirror kept the old relation's rows, never received the rows written to the
+new one before the sidecar's next start, and reported itself caught up. It happened with
+the sidecar running as well as across a restart, and it is older than this round.
+`validate/real/composite.py` found it, because its seed recreates its tables: on a
+cluster that had run it before it diverged in 5 of 8 runs.
+
+The sidecar now records the OID of the relation a mirror's contents were read from, in
+the snapshot that read them, and compares it with the relation under that name when it
+resumes and at every DDL barrier. A different OID, or none recorded, means a re-snapshot,
+taken after the publication is repaired; until it is done the table is not ready and is
+reported as not to be read. `validate/real/recreate_guard.py` (in CI) does both shapes,
+sidecar stopped and sidecar running, and compares the mirror with the heap row by row:
+it failed in both before and passes after. The reproduction diverged in 3 of 3 runs
+before and matched in 5 of 5 after.
+
+A mirror state written before this has no OID, so the first start after the upgrade
+re-snapshots every mirrored table once. A table dropped and not created again is as it
+was: its mirror stays until the table is removed from the sidecar's list.
+
 ### A reused plan that filters on the clock
 
 A statement with no parameters always gets a cached plan (PostgreSQL makes a custom plan

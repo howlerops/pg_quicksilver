@@ -53,7 +53,13 @@ type State struct {
 	AppliedLSN string `json:"applied_lsn"`
 	// Timeline is the server timeline AppliedLSN was decoded on (timeline.go).
 	// Zero when unknown: a state written before timelines were recorded.
-	Timeline   uint32   `json:"timeline,omitempty"`
+	Timeline uint32 `json:"timeline,omitempty"`
+	// Relation is the OID of the source relation the contents were read from
+	// (snapshot.go). Zero when none was recorded: a state written before this
+	// was. The NAME of a table says nothing about which relation it is: a table
+	// dropped and created again keeps its name, and nothing in the change
+	// stream says the first one is gone (resume.go, planIdentity).
+	Relation   uint32   `json:"relation,omitempty"`
 	BaseFiles  []string `json:"base_files"`
 	DeltaFiles []string `json:"delta_files"`
 	Seq        int      `json:"seq"`
