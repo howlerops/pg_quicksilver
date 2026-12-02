@@ -366,39 +366,63 @@ def part_pin():
 
 def part_race():
     """Two statements in one session, each in autocommit: heap, then routed. The routed one must not be
-    older than the heap one that completed before it. The writer makes each commit expensive to redo:
-    a truncate of CP_PAD tables (the commit's record names their old files, which the standby unlinks as
-    part of the redo) besides the counter update, so the commit is visible to snapshots for a longer
-    time than a commit that only updates. Runs for SECONDS seconds (default 200).
+    older than the heap one that completed before it.
+
+    The writer's commit is the slow kind (replay_window.py): it BUMPs the counter and DROPs CP_PAD
+    (default 3000) small tables, whose files the standby unlinks in the commit's redo. Its marker is
+    visible to standby snapshots before the replay position passes the commit's end, which is the
+    window this part tests. The reader makes heap/routed pairs only while a commit is in flight (armed
+    from the writer's BEGIN until the standby has replayed its end), so most pairs are in or next to
+    the window. Runs for SECONDS seconds (default 200) or CYCLES commits (default 40), whichever first.
     """
-    pad = int(os.environ.get("CP_PAD", 60))
+    pad = int(os.environ.get("CP_PAD", 3000))
+    cycles = int(os.environ.get("CYCLES", 40))
+    names = ", ".join(f"public.qs_race_pad_{i}" for i in range(1, pad + 1))
+    make = f"""DO $$ BEGIN FOR i IN 1..{pad} LOOP
+      EXECUTE format('CREATE TABLE IF NOT EXISTS public.qs_race_pad_%s (x int)', i);
+      EXECUTE format('INSERT INTO public.qs_race_pad_%s SELECT g FROM generate_series(1, 3) g', i);
+    END LOOP; END $$"""
     p = primary()
-    for i in range(pad):
-        p.execute(f"CREATE TABLE IF NOT EXISTS public.qs_race_pad_{i} (x int)")
-        p.execute(f"INSERT INTO public.qs_race_pad_{i} SELECT generate_series(1, 500)")
+    s = standby()
+    armed = threading.Event()
+    done = [0]
     stop = threading.Event()
     commits = [0]
 
     def writer():
         w = primary()
-        while not stop.is_set():
-            names = ", ".join(f"public.qs_race_pad_{i}" for i in range(pad))
-            w.execute("BEGIN")
-            w.execute(BUMP)
-            w.execute(f"TRUNCATE {names}")
-            for i in range(pad):
-                w.execute(f"INSERT INTO public.qs_race_pad_{i} SELECT generate_series(1, 500)")
-            w.execute("COMMIT")
-            commits[0] += 1
-        w.close()
+        ws = standby()  # the reader's session is its own
+        try:
+            for _ in range(cycles):
+                if stop.is_set():
+                    break
+                w.execute(make)
+                if not wait_replayed(ws, w.execute("SELECT pg_current_wal_lsn()::text").fetchone()[0]):
+                    raise SystemExit("race: the standby is not replaying")
+                armed.set()
+                w.execute("BEGIN")
+                w.execute(BUMP)
+                w.execute(f"DROP TABLE {names}")
+                w.execute("COMMIT")
+                end = w.execute("SELECT pg_current_wal_insert_lsn()::text").fetchone()[0]
+                commits[0] += 1
+                wait_replayed(ws, end)
+                armed.clear()
+        finally:
+            armed.clear()
+            done[0] = 1
+            w.close()
+            ws.close()
 
     th = threading.Thread(target=writer)
     th.start()
-    s = standby()
     bad = routed = total = 0
     t_end = time.time() + SECONDS
     try:
-        while time.time() < t_end:
+        while not done[0] and time.time() < t_end:
+            if not armed.is_set():
+                time.sleep(0.002)
+                continue
             s.execute("SET quicksilver.route = 'heap'")
             h = s.execute(Q).fetchone()[0]
             s.execute("SET quicksilver.route = 'auto'")
@@ -412,7 +436,7 @@ def part_race():
         th.join()
     STATS["race_pairs"], STATS["race_routed"], STATS["race_commits"] = total, routed, commits[0]
     say(bad == 0, f"race: routed statement after a heap statement in the same session is never older "
-                  f"({bad} step-backs in {total} pairs; {routed} routed; {commits[0]} commits of {pad} truncated tables)")
+                  f"({bad} step-backs in {total} pairs; {routed} routed; {commits[0]} commits, each dropping {pad} tables)")
 
 
 # ---------------------------------------------------------------- kept

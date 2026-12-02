@@ -22,6 +22,8 @@ import os, subprocess, sys, threading, time
 import psycopg
 
 PPORT, SPORT = int(os.environ.get("PPORT", 5580)), int(os.environ.get("SPORT", 5581))
+BASE = os.environ.get("BASE", "/var/lib/postgresql/qsint")
+PG = os.environ.get("PG", "/usr/lib/postgresql/17/bin")
 HERE = os.path.dirname(os.path.abspath(__file__))
 Q = "SELECT count(*), sum(amount) FROM public.orders"
 ROUNDS = int(os.environ.get("ROUNDS", 3))
@@ -43,6 +45,31 @@ def say(ok, text):
 
 def sidecar(what):
     return subprocess.run([os.path.join(HERE, "sidecar.sh"), what]).returncode
+
+
+def diagnose(rnd, before, s, detail):
+    """Per failing round: the position the statement used (mirror_status().now), the standby's replay
+    position (pg_last_wal_replay_lsn()), the mirror's applied LSN and why, and the WAL around the
+    statement's position (pg_waldump of the standby's pg_wal: the record in progress, if any)."""
+    now, applied, fresh, why = s.execute("SELECT now::text, applied_lsn::text, fresh, why FROM quicksilver.mirror_status() "
+                                         "WHERE heap = 'public.orders'::regclass").fetchone()
+    replay = s.execute("SELECT pg_last_wal_replay_lsn()::text").fetchone()[0]
+    print(f"  round {rnd} diagnosis: the message before {before}; statement position {now}; replay {replay}; "
+          f"mirror applied {applied}; fresh {fresh}; why: {why}; decision: {detail[:300]}", flush=True)
+    if not now:
+        return
+    hi, lo = (int(x, 16) for x in now.split("/"))
+    pos = (hi << 32) + lo
+    lo_s = f"{(pos - 4096) >> 32:X}/{(pos - 4096) & 0xFFFFFFFF:X}"
+    hi_s = f"{(pos + 256) >> 32:X}/{(pos + 256) & 0xFFFFFFFF:X}"
+    try:
+        out = subprocess.run([os.path.join(PG, "pg_waldump"), "-p", os.path.join(BASE, "standby", "pg_wal"),
+                              "-s", lo_s, "-e", hi_s], capture_output=True, text=True, timeout=60)
+        print(f"  round {rnd} WAL around {now}:", flush=True)
+        for line in (out.stdout + out.stderr).splitlines()[-6:]:
+            print("    " + line, flush=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"  round {rnd} pg_waldump: {e}", flush=True)
 
 
 def main():
@@ -85,9 +112,12 @@ def main():
         th.join()
         hr = heap.execute(Q).fetchone()
         side, reason, detail = out["d"]
-        say(side == "mirror" and out["r"] == hr,
+        ok = side == "mirror" and out["r"] == hr
+        say(ok,
             f"round {rnd}: a message that is not the table's, after the statement planned: answered by the {side} "
             f"({reason}: {detail[:200]}), equal to the heap: {out['r'] == hr}")
+        if not ok:
+            diagnose(rnd, before, s, detail)
     print("FAILED: %d" % len(FAIL) if FAIL else "all ok")
     return 1 if FAIL else 0
 
