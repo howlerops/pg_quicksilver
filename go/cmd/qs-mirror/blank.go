@@ -15,9 +15,15 @@ package main
 //  1. At start (main), and at the start of every attempt (runMirror), this node
 //     reports 0/0 for every table in the registry, configured or not. Nothing
 //     this node can serve for them survives a restart.
-//  2. A configured table is reported 0/0 until this process has vouched for it
-//     (extLink.vouch, after the lake has been given its manifest). The reporter
-//     never lets an earlier value stand (extension.go, lsns).
+//  2. A configured table that this node may serve is marked "starting" at the same
+//     time (quicksilver.report_starting; startingTables leaves out the ones halted on
+//     disk). Starting is not an answer: nothing is read for it, and a statement may
+//     wait for the sidecar's first report, for QS_STARTING_WINDOW_MS (the extension's
+//     pg_quicksilver.c) only, so a sidecar that dies while starting does not hold
+//     statements. The
+//     table is reported 0/0 until this process has vouched for it (extLink.vouch,
+//     after the lake has been given its manifest), and the reporter never lets an
+//     earlier value stand (extension.go, lsns).
 //  3. A registered table this sidecar is not configured for is 0/0 on this node
 //     for as long as this sidecar runs with that configuration. The registry row
 //     stays for the other sidecars; the row itself is cleaned up by the janitor
@@ -32,10 +38,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/howlerops/pg_quicksilver/go/internal/mirror"
 )
 
 // blankRegisteredSQL reports 0/0 for every registered heap. Whether or not this
@@ -44,20 +53,46 @@ import (
 const blankRegisteredSQL = `SELECT quicksilver.report_applied_lsn(m.heap, '0/0'::pg_lsn)
   FROM quicksilver.mirrors m`
 
-// blankConfiguredSQL reports 0/0 for each configured heap by name. A table that
-// is configured but not yet registered has no entry to clear; the statement is
-// the same either way.
-const blankConfiguredSQL = `SELECT quicksilver.report_applied_lsn(c.oid, '0/0'::pg_lsn)
-  FROM pg_catalog.pg_class c
-  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
- WHERE n.nspname || '.' || c.relname = ANY($1::text[])`
+// blankMarkSQL gives every registered heap its report: "starting" for the tables in $1,
+// 0/0 for the rest. Each table is written once, by one call, so no table passes through
+// 0/0 on its way to starting. A waiting statement wakes on every report and gives up on
+// 0/0 (a halt), so a 0/0 written just before the mark would end its wait. The registered
+// tables are all in this statement, so no table keeps a real LSN from before the start.
+const blankMarkSQL = `SELECT CASE WHEN n.nspname || '.' || c.relname = ANY($1::text[])
+         THEN quicksilver.report_starting(c.oid)
+         ELSE quicksilver.report_applied_lsn(c.oid, '0/0'::pg_lsn) END
+  FROM quicksilver.mirrors m
+  JOIN pg_catalog.pg_class c ON c.oid = m.heap
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace`
 
-// blankOn clears this node's reports for the configured tables and every
-// registered table, on an open connection to the local server. It is a no-op
-// where the extension is not installed, which is the normal state of a database
-// that does not route reads.
-func blankOn(ctx context.Context, conn *pgx.Conn, configured []string) error {
-	var have bool
+// startingTables is the configured tables that a sidecar starting now may mark as
+// starting: those not halted in their manifest. A halted table, one being rebuilt
+// (its halt stays until the rebuild has replaced it) and one whose halt is recorded
+// on disk are 0/0 from the start: nothing will report for them here, so a statement
+// must not wait on them. A halt found only later (observe) is reported as 0/0 then.
+// Never nil: an empty list is the one that marks nothing.
+func startingTables(root string, configured []string) []string {
+	out := []string{}
+	for _, qualified := range configured {
+		schema, name, ok := strings.Cut(qualified, ".")
+		if !ok {
+			continue // runMirror reports it
+		}
+		if mirror.HaltedOnDisk(root, schema, name) != "" {
+			continue
+		}
+		out = append(out, qualified)
+	}
+	return out
+}
+
+// blankOn clears this node's reports for every registered table, and marks the
+// configured ones that will be served as starting, on an open connection to the
+// local server. It is a no-op where the extension is not installed, which is the
+// normal state of a database that does not route reads. Against an extension without
+// quicksilver.report_starting the configured tables stay 0/0, which is what they were.
+func blankOn(ctx context.Context, conn *pgx.Conn, root string, configured []string) error {
+	var have, starting bool
 	if err := conn.QueryRow(ctx, `SELECT to_regprocedure('quicksilver.report_applied_lsn(regclass,pg_lsn)') IS NOT NULL
 		AND to_regclass('quicksilver.mirrors') IS NOT NULL`).Scan(&have); err != nil {
 		return fmt.Errorf("asking whether pg_quicksilver is installed: %w", err)
@@ -65,13 +100,17 @@ func blankOn(ctx context.Context, conn *pgx.Conn, configured []string) error {
 	if !have {
 		return nil
 	}
-	if len(configured) > 0 {
-		if _, err := conn.Exec(ctx, blankConfiguredSQL, configured); err != nil {
-			return fmt.Errorf("clearing the reports of the configured tables: %w", err)
-		}
+	if err := conn.QueryRow(ctx, `SELECT to_regprocedure('quicksilver.report_starting(regclass)') IS NOT NULL`).Scan(&starting); err != nil {
+		return fmt.Errorf("asking whether pg_quicksilver marks starting tables: %w", err)
 	}
-	if _, err := conn.Exec(ctx, blankRegisteredSQL); err != nil {
-		return fmt.Errorf("clearing the reports of the registered tables: %w", err)
+	if !starting {
+		if _, err := conn.Exec(ctx, blankRegisteredSQL); err != nil {
+			return fmt.Errorf("clearing the reports of the registered tables: %w", err)
+		}
+		return nil
+	}
+	if _, err := conn.Exec(ctx, blankMarkSQL, startingTables(root, configured)); err != nil {
+		return fmt.Errorf("clearing the reports of the registered tables, and marking the configured ones starting: %w", err)
 	}
 	return nil
 }
@@ -85,7 +124,7 @@ func blankLocal(ctx context.Context, o options, configured []string) error {
 		return fmt.Errorf("connecting to the local PostgreSQL: %w", err)
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
-	return blankOn(ctx, conn, configured)
+	return blankOn(ctx, conn, o.mirrorPath, configured)
 }
 
 // blankAtStart is the first thing main does. It is best effort: when the local

@@ -41,9 +41,24 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// heartbeatsPerGrace is how many claim refreshes fit in one grace period. A claim
+// is live while it was seen within the grace, so a refresh every grace/12 leaves
+// eleven missed heartbeats of margin before a live sidecar would lose its claim.
+const heartbeatsPerGrace = 12
+
+// heartbeatInterval is how often a running sidecar refreshes its claim for a
+// given grace. It was 30 s whatever the grace was: with the default one hour
+// that is 120 claim UPDATEs an hour from every sidecar, each one a committed
+// transaction on the primary, for a row whose only reader is the janitor, which
+// checks it against a grace of an hour. The floor keeps a very short grace (a test,
+// a drill) from heartbeating faster than the sidecar's own ticks need.
+func heartbeatInterval(grace time.Duration) time.Duration {
+	return max(grace/heartbeatsPerGrace, 5*time.Second)
+}
+
 var (
-	claimHeartbeat = 30 * time.Second
 	claimGrace     = envDuration("QS_CLAIM_GRACE", time.Hour)
+	claimHeartbeat = heartbeatInterval(claimGrace)
 	// claimKeep is how long a claim row is kept after its last heartbeat. It is
 	// only there for an operator reading the table: a claim past claimGrace has
 	// no effect either way.
@@ -78,6 +93,19 @@ func writeClaim(ctx context.Context, conn *pgx.Conn, node string, tables []strin
 	}
 	sorted := append([]string(nil), tables...)
 	sort.Strings(sorted)
+	// A restart within two heartbeats of the last claim, for the same tables, writes nothing.
+	// Every write is WAL, and a statement waiting for this node's mirror (docs/40, "Starting")
+	// cannot be routed on a report that has to pass WAL written after the statement began.
+	// The skip costs at most two heartbeats (60 s) of the claim's age against the janitor's
+	// claimGrace (1 h), and the next heartbeat is still claimHeartbeat after this start.
+	var fresh bool
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(s.tables = $2::text[] AND s.seen > now() - make_interval(secs => $3), false)
+		FROM quicksilver.sidecar_claims s WHERE s.node = $1`, node, sorted, 2*claimHeartbeat.Seconds()).Scan(&fresh); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if fresh {
+		return nil // the deferred Rollback ends the transaction, which wrote nothing
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO quicksilver.sidecar_claims (node, tables, seen)
 		VALUES ($1, $2, now())
 		ON CONFLICT (node) DO UPDATE SET tables = EXCLUDED.tables, seen = EXCLUDED.seen`,

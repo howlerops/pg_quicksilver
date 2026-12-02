@@ -81,6 +81,8 @@ SELECT quicksilver.register_mirror('qt.h', 'qt.h');
 ERROR:  permission denied for function register_mirror
 SELECT quicksilver.report_applied_lsn('qt.h', '0/0');
 ERROR:  permission denied for function report_applied_lsn
+SELECT quicksilver.report_applied_lsn('qt.h', '0/0', '0/0');
+ERROR:  permission denied for function report_applied_lsn
 SET quicksilver.allow_unsafe = on;
 ERROR:  permission denied to set parameter "quicksilver.allow_unsafe"
 -- no privilege on the heap table: the heap's own error, and nothing from the mirror

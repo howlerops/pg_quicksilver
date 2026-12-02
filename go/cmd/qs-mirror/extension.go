@@ -70,6 +70,10 @@ const (
 	extHeartbeat = time.Second
 	extRecheck   = time.Minute
 	extRetry     = 15 * time.Second
+	// The version of pg_quicksilver's SQL objects this sidecar was built for: the
+	// extension's default_version and ext/pg_quicksilver's QS_SQL_VERSION. A primary
+	// whose extension is another version is reported once (reconcile).
+	extSQLVersion = "0.2"
 )
 
 // castable are the types a pg_duckdb row field can be cast to as the heap
@@ -103,6 +107,8 @@ type extLink struct {
 
 	mu      sync.Mutex
 	blocked map[string]bool // tables the pump says must not be read: halted
+	// waiting is the tables a resume has marked for a re-snapshot (awaitRebuild).
+	waiting map[string]bool
 	known   map[string]bool // tables in QS_TABLES
 	// vouched is the set of configured tables this PROCESS has positively found
 	// healthy and handed to the lake (vouch, after lakeReconcile). Until a table
@@ -110,6 +116,10 @@ type extLink struct {
 	// an earlier process, or an earlier attempt of this one, is not a statement
 	// about the mirror that is running now (blank.go).
 	vouched map[string]bool
+	// live is the tables whose last report this process sent was a real LSN. Such a
+	// table is cleared to 0/0 when it stops being vouched for, rather than left to the
+	// starting mark (lsns). Under e.mu.
+	live map[string]bool
 	// claim is this sidecar's claim on the registry (claims.go).
 	claim *claimer
 	// blankNeeded is set until the reporter has cleared, on this node, the
@@ -154,6 +164,13 @@ type extLink struct {
 	// applied is the end of the last transaction the pump applied in this
 	// stream, when it holds nothing unapplied: see position.
 	applied atomic.Uint64
+	// changed is, per table, the end of the last transaction the pump has applied
+	// that changes it (appliedTo). floor is, per table, the position its lake
+	// table was published at when this process first reported it (lsns, floorSet).
+	// Both are under mu, and feed the last-change report (lastChanges).
+	changed  map[string]uint64
+	floor    map[string]uint64
+	floorSet map[string]bool
 	// replay is the standby's replay position as the pump last read it, or
 	// no limit with the gate off (setReplay, reportFor).
 	replay atomic.Uint64
@@ -171,10 +188,12 @@ func newExtLink(log *slog.Logger, o options) *extLink {
 	e := &extLink{log: log, o: o, dirty: true,
 		schema:  env("QS_EXTENSION_SCHEMA", "quicksilver_mirror"),
 		blocked: map[string]bool{}, known: map[string]bool{}, reported: map[string]string{},
-		vouched: map[string]bool{}, blankNeeded: true,
+		waiting: map[string]bool{},
+		vouched: map[string]bool{}, live: map[string]bool{}, blankNeeded: true,
 		claim: &claimer{log: log, node: o.slot, tables: o.tables},
 		jdCfg: map[string][]string{}, jdPub: map[string]map[string]bool{},
 		jdPend: map[string]map[string]bool{}, jdSent: map[joinKey]bool{},
+		changed: map[string]uint64{}, floor: map[string]uint64{}, floorSet: map[string]bool{},
 		nudge: make(chan struct{}, 1)}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("QS_EXTENSION"))) {
 	case "off", "0", "false", "no":
@@ -262,6 +281,10 @@ func (e *extLink) unvouch() {
 	}
 	e.mu.Lock()
 	e.vouched = map[string]bool{}
+	// A new attempt may rebuild a table's lake state: its floor is taken again
+	// from the first publication it is reported with. changed is kept: it only
+	// ever raises the bound, and every change this process applied is in it.
+	e.floorSet = map[string]bool{}
 	e.mu.Unlock()
 }
 
@@ -274,9 +297,28 @@ func (e *extLink) vouch(tables map[string]*mirror.Table) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for q, t := range tables {
-		if t.Halted() == "" {
+		if t.Halted() == "" && !e.waiting[q] {
 			e.vouched[q] = true
 		}
+	}
+}
+
+// awaitRebuild marks a table as waiting for the re-snapshot that the resume
+// decision (resume.go) has asked for, or clears the mark. A table so marked reads
+// as blocked, so its report is 0/0, and is never vouched for, until the snapshot
+// is taken. Clearing does not unblock: observe recomputes that on the next tick,
+// and until then the table stays blocked, which errs the right way.
+func (e *extLink) awaitRebuild(q string, on bool) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if on {
+		e.waiting[q] = true
+		e.blocked[q] = true
+	} else {
+		delete(e.waiting, q)
 	}
 }
 
@@ -292,7 +334,7 @@ func (e *extLink) observe(tables map[string]*mirror.Table) {
 	}
 	e.mu.Lock()
 	for q, t := range tables {
-		e.blocked[q] = t.Halted() != ""
+		e.blocked[q] = t.Halted() != "" || e.waiting[q]
 	}
 	e.mu.Unlock()
 	// The join domain configuration changes the registry: its companion is
@@ -544,8 +586,17 @@ func (e *extLink) lsns() map[string]string {
 	for q := range e.known {
 		if !e.vouched[q] {
 			// Not yet found healthy in this process: nothing is vouched for, and
-			// a report left by an earlier process or attempt must not stand.
-			out[q] = "0/0"
+			// a report left by an earlier process or attempt must not stand. What
+			// stands for a table is the mark blankOn wrote (starting, or 0/0), and
+			// the reporter leaves that alone (""), so that the window is not
+			// refreshed by every heartbeat. A real LSN this process sent before
+			// the attempt began is the one thing that must not stay: that is 0/0.
+			// A halted table is 0/0 whatever the mark (blocked, above).
+			if e.blocked[q] || e.live[q] {
+				out[q] = "0/0"
+			} else {
+				out[q] = ""
+			}
 			continue
 		}
 		st, ok := stats[q]
@@ -559,8 +610,20 @@ func (e *extLink) lsns() map[string]string {
 			// the publisher says what it has published.
 			continue
 		}
-		if e.blocked[q] || st.Refused != "" || st.PublishedLSN == "" {
+		if e.blocked[q] || st.Refused != "" {
 			out[q] = "0/0"
+			continue
+		}
+		if st.PublishedLSN == "" {
+			// Healthy in this process, and the lake has not published it yet: the
+			// first publication is what the starting mark waits for (a statement
+			// may wait for it, for the starting window). So the mark stands, as
+			// above, unless a real LSN of this attempt is standing.
+			if e.live[q] {
+				out[q] = "0/0"
+			} else {
+				out[q] = ""
+			}
 			continue
 		}
 		// Not the manifest sequence numbers: they count files, and a manifest
@@ -569,20 +632,144 @@ func (e *extLink) lsns() map[string]string {
 		lsn, ok := reportFor(parseLSNBytes(st.PublishedLSN), pos, replay, current)
 		if !ok {
 			// Published past what this node has replayed (a snapshot at a point
-			// the standby has not reached): not to be read here yet.
-			out[q] = "0/0"
+			// the standby has not reached): not to be read here yet, and not for
+			// long. It is pending: the report comes when replay reaches the
+			// snapshot, so a statement may wait for it (pendingReport). It is not
+			// 0/0, which says the table is halted or not published.
+			out[q] = pendingReport
 			continue
+		}
+		// The lake table as first published in this process: every change to it at or
+		// before that position is in the lake, and every later one was applied here
+		// (changed). See lastChanges.
+		if !e.floorSet[q] {
+			e.floorSet[q] = true
+			e.floor[q] = parseLSNBytes(st.PublishedLSN)
 		}
 		out[q] = fmt.Sprintf("%X/%X", uint32(lsn>>32), uint32(lsn))
 	}
 	return out
 }
 
+// appliedTo records that the pump has applied the transactions of head to table q
+// (the qualified name): the last of them that changes q ends at its NextLSN. Called
+// after the table's Apply, and before the stream is confirmed or the applied position
+// moves past head, so that a report never covers a change this has not recorded.
+func (e *extLink) appliedTo(q string, head []changestream.Transaction) {
+	if e == nil {
+		return
+	}
+	var through uint64
+	for _, t := range head {
+		if t.Touches(q) {
+			if at := changestream.ParseLSN(t.NextLSN); at > through {
+				through = at
+			}
+		}
+	}
+	if through == 0 {
+		return
+	}
+	e.mu.Lock()
+	if through > e.changed[q] {
+		e.changed[q] = through
+	}
+	e.mu.Unlock()
+}
+
+// lastChanges is, for each table of now that has an LSN, the last change to it that
+// the mirror can hold at or before that LSN: the later of the position it was first
+// published at (the floor) and the last change the pump applied. A statement may
+// read the mirror past its position when this is at or before that position (qs_fresh_at),
+// and the bound is never below a change in the mirror, so it errs only towards the heap.
+// Called after lsns, which read the node's position: a change at or before that position
+// was applied, and recorded, before it was read.
+func (e *extLink) lastChanges(now map[string]string) map[string]string {
+	out := make(map[string]string, len(now))
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for q, lsn := range now {
+		if lsn == "" || lsn == pendingReport {
+			continue
+		}
+		if lsn == "0/0" {
+			out[q] = lsn
+			continue
+		}
+		last := e.changed[q]
+		if e.floorSet[q] && e.floor[q] > last {
+			last = e.floor[q]
+		}
+		if last == 0 {
+			// Nothing known: the bound is the report itself, which is the strictest
+			// one a statement can be given (no change lies after the report).
+			last = parseLSNBytes(lsn)
+		}
+		if last == 0 {
+			last = 1 // a valid position: 0 would be read as "no bound given"
+		}
+		out[q] = fmt.Sprintf("%X/%X", uint32(last>>32), uint32(last))
+	}
+	return out
+}
+
 // ---- the local half: report_applied_lsn ---------------------------------------
+
+// pendingReport is what lsns says for a table that the lake published past what this
+// node has replayed: no LSN yet, and not 0/0 either, because the report comes when replay
+// reaches it. The reporter marks such a table "starting" (report_starting), which a
+// statement may wait for; 0/0 would say the table is halted or not published.
+const pendingReport = "pending"
+
+// startingSupported asks the local server whether quicksilver.report_starting exists.
+func startingSupported(ctx context.Context, conn *pgx.Conn) (bool, error) {
+	var have bool
+	err := conn.QueryRow(ctx, `SELECT to_regprocedure('quicksilver.report_starting(regclass)') IS NOT NULL`).Scan(&have)
+	return have, err
+}
+
+// startingGate is what the reporter knows, on one connection, about report_starting. It is
+// asked once per connection, and asked again each time the answer was no, so the next pending
+// table after an ALTER EXTENSION UPDATE marks it without a reconnect or a sidecar restart. A
+// yes is kept for the connection's life: the function is not dropped under a running release.
+type startingGate struct{ present bool }
+
+// allow returns whether the function is present, asking check when it is not yet known to be.
+// An error is not kept: the next call asks again.
+func (g *startingGate) allow(check func() (bool, error)) (bool, error) {
+	if g.present {
+		return true, nil
+	}
+	have, err := check()
+	if err != nil {
+		return false, err
+	}
+	g.present = have
+	return have, nil
+}
+
+// reset forgets the answer, for a new connection.
+func (g *startingGate) reset() { g.present = false }
+
+// extStartingSQL marks the tables named (s, t) as starting: a report is coming.
+const extStartingSQL = `
+SELECT quicksilver.report_starting(c.oid)
+  FROM unnest($1::text[], $2::text[]) AS v(s, t)
+  JOIN pg_catalog.pg_namespace n ON n.nspname = v.s
+  JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = v.t`
 
 const extReportSQL = `
 SELECT quicksilver.report_applied_lsn(c.oid, v.lsn)
   FROM unnest($1::text[], $2::text[], $3::pg_lsn[]) AS v(s, t, lsn)
+  JOIN pg_catalog.pg_namespace n ON n.nspname = v.s
+  JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = v.t`
+
+// extReportBoundSQL is extReportSQL with the bound: the last change at or before the
+// position (lastChanges). One statement, so a table's position and its bound are
+// never read from different reports.
+const extReportBoundSQL = `
+SELECT quicksilver.report_applied_lsn(c.oid, v.lsn, v.bound)
+  FROM unnest($1::text[], $2::text[], $3::pg_lsn[], $4::pg_lsn[]) AS v(s, t, lsn, bound)
   JOIN pg_catalog.pg_namespace n ON n.nspname = v.s
   JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = v.t`
 
@@ -600,9 +787,11 @@ func (e *extLink) run(ctx context.Context) {
 			_ = conn.Close(context.WithoutCancel(ctx))
 		}
 	}()
-	var last map[string]string
+	var last, lastBound map[string]string
+	var withBound bool // the local server has report_applied_lsn(regclass, pg_lsn, pg_lsn)
 	var sentAt, absentAt time.Time
 	var lastErr string
+	var starting startingGate
 	tick := time.NewTicker(e.tick)
 	defer tick.Stop()
 	// After a nudge: look every millisecond for as long as the lake is still
@@ -641,7 +830,9 @@ func (e *extLink) run(ctx context.Context) {
 			st.RequestKeepalive()
 		}
 		now := e.lsns()
-		if conn != nil && sameLSNs(now, last) && time.Since(sentAt) < extHeartbeat {
+		// After lsns: the bounds read what has been applied at the position it read.
+		bounds := e.lastChanges(now)
+		if conn != nil && sameLSNs(now, last) && sameLSNs(bounds, lastBound) && time.Since(sentAt) < extHeartbeat {
 			continue
 		}
 		if conn == nil {
@@ -660,12 +851,19 @@ func (e *extLink) run(ctx context.Context) {
 				absentAt = time.Now() // not installed here (yet): look again in a minute
 				continue
 			}
-			conn, absentAt, last = c, time.Time{}, nil
+			// An extension from before the bound (0.1) has the two-argument report only:
+			// it is reported exact, which is what it always did.
+			var haveBound bool
+			if err := c.QueryRow(ctx, `SELECT to_regprocedure('quicksilver.report_applied_lsn(regclass,pg_lsn,pg_lsn)') IS NOT NULL`).Scan(&haveBound); err != nil {
+				haveBound = false
+			}
+			conn, absentAt, last, lastBound, withBound = c, time.Time{}, nil, nil, haveBound
+			starting.reset()
 			if e.blankNeeded {
 				// The registered tables' reports, from before this process (blank.go).
 				// Until this succeeds the reporter does not send, so a failure is
 				// retried on the next connection and nothing is reported in between.
-				err := blankOn(ctx, conn, e.o.tables)
+				err := blankOn(ctx, conn, e.o.mirrorPath, e.o.tables)
 				var pgErr *pgconn.PgError
 				switch {
 				case err == nil:
@@ -684,12 +882,46 @@ func (e *extLink) run(ctx context.Context) {
 			}
 		}
 		schemas, names, lsns := make([]string, 0, len(now)), make([]string, 0, len(now)), make([]string, 0, len(now))
+		bnds := make([]string, 0, len(now))
+		var pSchemas, pNames []string
 		for q, lsn := range now {
 			s, n, _ := strings.Cut(q, ".")
+			switch lsn {
+			case "":
+				continue // starting: the mark blankOn wrote stands (lsns)
+			case pendingReport:
+				pSchemas, pNames = append(pSchemas, s), append(pNames, n)
+				continue
+			}
 			schemas, names, lsns = append(schemas, s), append(names, n), append(lsns, lsn)
+			bnds = append(bnds, bounds[q])
 		}
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_, err := conn.Exec(rctx, extReportSQL, schemas, names, lsns)
+		var err error
+		if len(pSchemas) > 0 {
+			// Pending: a report is coming, so the mark is "starting" again (one call per
+			// table, so a table is never 0/0 on the way from its LSN to pending). An
+			// extension SQL older than 0.2 has no report_starting: the call would fail, and
+			// the failure would cost every table's report on this tick and every one after
+			// it. So the mark is skipped while the function is absent (startingGate).
+			var have bool
+			have, err = starting.allow(func() (bool, error) { return startingSupported(rctx, conn) })
+			switch {
+			case err != nil:
+			case have:
+				_, err = conn.Exec(rctx, extStartingSQL, pSchemas, pNames)
+			default:
+				e.say("no-starting", "the local extension has no quicksilver.report_starting (its SQL is "+
+					"older than this library): a table published past this node's replay is not marked "+
+					"starting, so it keeps its earlier report; the other tables keep reporting. ALTER "+
+					"EXTENSION pg_quicksilver UPDATE on the primary adds the mark")
+			}
+		}
+		if err == nil && withBound {
+			_, err = conn.Exec(rctx, extReportBoundSQL, schemas, names, lsns, bnds)
+		} else if err == nil {
+			_, err = conn.Exec(rctx, extReportSQL, schemas, names, lsns)
+		}
 		cancel()
 		if err != nil {
 			if msg := err.Error(); msg != lastErr {
@@ -704,9 +936,26 @@ func (e *extLink) run(ctx context.Context) {
 			e.log.Info("reporting applied LSNs to the local PostgreSQL again")
 			lastErr = ""
 		}
-		last, sentAt = now, time.Now()
+		last, lastBound, sentAt = now, bounds, time.Now()
+		// What the metric shows: a starting or pending table is 0 (not readable yet), as it was.
+		shown := make(map[string]string, len(now))
+		for q, lsn := range now {
+			if lsn == "" || lsn == pendingReport {
+				lsn = "0/0"
+			}
+			shown[q] = lsn
+		}
 		e.mu.Lock()
-		e.reported = now
+		e.reported = shown
+		for q, lsn := range now {
+			switch lsn {
+			case "":
+			case pendingReport:
+				e.live[q] = false // the mark in the table is "starting" now, not an LSN
+			default:
+				e.live[q] = lsn != "0/0"
+			}
+		}
 		e.mu.Unlock()
 	}
 }
@@ -1034,7 +1283,7 @@ func extViewName(qualified string) string {
 func extQuote(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
 
 // extMirrorRole owns the mirror schema and its views. It is created by
-// pg_quicksilver--0.1.sql, and it is the only role that may read them
+// pg_quicksilver--0.2.sql, and it is the only role that may read them
 // (quicksilver_mirror_reader; pg_quicksilver's C code runs the mirror side as it).
 const extMirrorRole = "quicksilver_mirror_reader"
 
@@ -1093,14 +1342,23 @@ func (e *extLink) reconcile(ctx context.Context, conn *pgx.Conn, tables map[stri
 	}
 	e.checkedAt = time.Now()
 	var have, haveLakes, haveJoins bool
+	var sqlVersion string
 	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = $1),
 		to_regclass('quicksilver.lakes') IS NOT NULL,
-		to_regclass('quicksilver.join_domains') IS NOT NULL`, extName).Scan(&have, &haveLakes, &haveJoins); err != nil {
+		to_regclass('quicksilver.join_domains') IS NOT NULL,
+		coalesce((SELECT extversion FROM pg_extension WHERE extname = $1), '')`, extName).Scan(&have, &haveLakes, &haveJoins, &sqlVersion); err != nil {
 		e.log.Warn("could not ask the primary whether pg_quicksilver is installed", "err", err)
 		return
 	}
 	e.haveJoins = haveJoins
 	e.present = have && haveLakes
+	if have && sqlVersion != extSQLVersion {
+		// The mirror still works where the extension is older: what the newer
+		// release added is missing, and the router keeps those constructs on the heap.
+		e.say("sql_version", "the primary's pg_quicksilver SQL is not the version this sidecar expects; "+
+			"run ALTER EXTENSION pg_quicksilver UPDATE on the primary",
+			"installed", sqlVersion, "expected", extSQLVersion)
+	}
 	switch {
 	case !have:
 		e.say("absent", "pg_quicksilver is not installed in this database; no mirror relation is registered "+

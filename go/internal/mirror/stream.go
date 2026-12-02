@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -117,6 +118,26 @@ type parquetWriter struct {
 // caller do when fsync fails" cannot be provoked.
 var syncHook atomic.Pointer[func(path string, dir bool) error]
 
+// fsyncCalls and fsyncNanos count every fsync this package issues and the wall
+// time they took, across all goroutines. They exist so the sidecar's slow-tick
+// line can say how much of a tick was spent waiting on the disk (tick.go): a
+// tick that is 17% CPU is waiting on something, and fsync is the first thing
+// that waits. Compaction's own syncs are counted too; the tick reads the delta.
+var fsyncCalls, fsyncNanos atomic.Int64
+
+// FsyncTotals returns the fsyncs issued so far and the time they took.
+func FsyncTotals() (calls int64, took time.Duration) {
+	return fsyncCalls.Load(), time.Duration(fsyncNanos.Load())
+}
+
+func timedSync(f interface{ Sync() error }) error {
+	t0 := time.Now()
+	err := f.Sync()
+	fsyncNanos.Add(int64(time.Since(t0)))
+	fsyncCalls.Add(1)
+	return err
+}
+
 // syncFile makes the contents of an open file durable.
 func syncFile(f *os.File) error {
 	if h := syncHook.Load(); h != nil {
@@ -124,7 +145,7 @@ func syncFile(f *os.File) error {
 			return err
 		}
 	}
-	return f.Sync()
+	return timedSync(f)
 }
 
 // syncDir makes the entries of a directory durable: files created in it,
@@ -139,7 +160,7 @@ func syncDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	err = d.Sync()
+	err = timedSync(d)
 	if cerr := d.Close(); err == nil {
 		err = cerr
 	}

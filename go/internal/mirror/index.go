@@ -213,6 +213,7 @@ func formatUUID(hi, lo uint64) string {
 //	keyText     the bytes PostgreSQL prints (a uuid among them, held as 128 bits)
 //	keyInt      an int64
 //	keyDecimal  the numeric VALUE, as canonNumeric spells it
+//	keyBool     a boolean, as PostgreSQL spells it: "t" or "f"
 //
 // The third exists because a PostgreSQL numeric key is unique by value and not
 // by display scale: the source cannot hold both 1.5 and 1.50, but it prints
@@ -230,6 +231,12 @@ const (
 	keyText keyMode = iota
 	keyInt
 	keyDecimal
+	// keyBool is a boolean key. A boolean arrives as PostgreSQL's text ('t' or
+	// 'f') from the stream and the snapshot, and as a Go bool from a Parquet
+	// file; the key is "t" or "f" whichever it arrives as. Had the Go bool been
+	// keyed by its fmt spelling, "true", an UPDATE or DELETE from the stream
+	// would never find the row it names: see boolkey_test.go.
+	keyBool
 	// keyComposite is a table whose primary key has more than one column. Its
 	// rowKey is the encoding of compkey.go, a string, and no single column's
 	// mode applies to it. keyOf must not be called on such a table.
@@ -238,6 +245,9 @@ const (
 
 // keyModeOf is the key identity of a column of this PostgreSQL type.
 func keyModeOf(pgType string) keyMode {
+	if isBoolType(pgType) {
+		return keyBool
+	}
 	if isIntegerType(arrowType(pgType)) {
 		return keyInt
 	}
@@ -245,6 +255,15 @@ func keyModeOf(pgType string) keyMode {
 		return keyDecimal
 	}
 	return keyText
+}
+
+// isBoolType is whether a column of this PostgreSQL type is a boolean.
+func isBoolType(pgType string) bool {
+	switch strings.ToLower(strings.TrimSpace(pgType)) {
+	case "boolean", "bool":
+		return true
+	}
+	return false
 }
 
 func (t *Table) keyMode() keyMode {
@@ -255,6 +274,8 @@ func (t *Table) keyMode() keyMode {
 		return keyInt
 	case t.decimalKey:
 		return keyDecimal
+	case t.boolKey:
+		return keyBool
 	}
 	return keyText
 }
@@ -294,6 +315,14 @@ func keyFor(mode keyMode, v any) rowKey {
 		return keyStringFor(mode, pgFloat(x, 64))
 	case float32:
 		return keyStringFor(mode, pgFloat(float64(x), 32))
+	case bool:
+		// The one spelling of a boolean, as PostgreSQL prints it. It is the
+		// spelling the stream and the snapshot give, so a key read back from a
+		// Parquet file is the same key.
+		if x {
+			return rowKey{str: "t"}
+		}
+		return rowKey{str: "f"}
 	default:
 		return keyStringFor(mode, fmt.Sprint(x))
 	}
@@ -319,11 +348,30 @@ func keyStringFor(mode keyMode, s string) rowKey {
 		// Never a uuid, and never an int64: one form per table is what lets
 		// the file on disk hold every key.
 		return rowKey{str: canonNumeric(s)}
+	case keyBool:
+		if c, ok := canonBool(s); ok {
+			return rowKey{str: c}
+		}
+		// Not a boolean's text: kept as it is, as a value the column could
+		// not have stored (see keyStringFor's other fallbacks).
+		return rowKey{str: s}
 	}
 	if hi, lo, ok := parseUUID(s); ok {
 		return rowKey{num: int64(hi), lo: lo, isUUID: true}
 	}
 	return rowKey{str: s}
+}
+
+// canonBool is the key spelling of a boolean's text: "t" or "f". It accepts
+// what PostgreSQL's boolean input accepts, as values.go does, and nothing else.
+func canonBool(s string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "t", "true", "1", "y", "yes", "on":
+		return "t", true
+	case "f", "false", "0", "n", "no", "off":
+		return "f", true
+	}
+	return "", false
 }
 
 // canonNumericMaxShift bounds the zeros an exponent may make canonNumeric

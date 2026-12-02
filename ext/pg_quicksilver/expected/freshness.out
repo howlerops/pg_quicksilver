@@ -223,6 +223,13 @@ SELECT quicksilver.report_applied_lsn('qt.h', pg_current_wal_insert_lsn());
  
 (1 row)
 
+-- the report with the last change to the table: accepted; on a standby it is what lets a statement past the position route (validate/real/fresh_position.py)
+SELECT quicksilver.report_applied_lsn('qt.h', pg_current_wal_insert_lsn(), '0/1');
+ report_applied_lsn 
+--------------------
+ 
+(1 row)
+
 INSERT INTO qt.filler VALUES ('one more record');     -- the node moves on, by a few bytes
 SELECT b, count(*) FROM qt.h GROUP BY b;
   b   | count 
@@ -397,6 +404,104 @@ SELECT b, count(*) FROM qt.h GROUP BY b;
   side  | reason |           detail           
 --------+--------+----------------------------
  mirror | routed | quicksilver.route = mirror
+(1 row)
+
+-- ---------------------------------------------------------------- a sidecar that is starting
+-- The mark a starting sidecar leaves (docs/40, "Starting"): nothing is read for the table, and the
+-- reason says the sidecar is starting, not that the table is halted. A statement waits for the report
+-- only on a standby (validate/real/restart_window.py). A mark that is not renewed runs out after
+-- QS_STARTING_WINDOW_MS (30 s) and is then the same as 0/0.
+SELECT quicksilver.report_starting('qt.h');
+ report_starting 
+-----------------
+ 
+(1 row)
+
+SELECT b, count(*) FROM qt.h GROUP BY b;
+  b   | count 
+------+-------
+ heap |     4
+(1 row)
+
+:last
+ side |           reason           |                               detail                                
+------+----------------------------+---------------------------------------------------------------------
+ heap | mirror is not fresh enough | qt.h: its sidecar on this node is starting and has not reported yet
+(1 row)
+
+SELECT applied_lsn IS NULL AS no_lsn, fresh FROM quicksilver.mirror_status() WHERE heap = 'qt.h'::regclass;
+ no_lsn | fresh 
+--------+-------
+ t      | f
+(1 row)
+
+-- a 0/0 report (halted) replaces the mark
+SELECT quicksilver.report_applied_lsn('qt.h', '0/0');
+ report_applied_lsn 
+--------------------
+ 
+(1 row)
+
+SELECT b, count(*) FROM qt.h GROUP BY b;
+  b   | count 
+------+-------
+ heap |     4
+(1 row)
+
+:last
+ side |           reason           |                                           detail                                           
+------+----------------------------+--------------------------------------------------------------------------------------------
+ heap | mirror is not fresh enough | qt.h: its mirror on this node is reported unreadable (halted, rebuilding or not published)
+(1 row)
+
+-- the mark, and then the report it was waiting for: routed again
+SELECT quicksilver.report_starting('qt.h');
+ report_starting 
+-----------------
+ 
+(1 row)
+
+SELECT quicksilver.report_applied_lsn('qt.h', pg_current_wal_insert_lsn() + 100000000);
+ report_applied_lsn 
+--------------------
+ 
+(1 row)
+
+SELECT b, count(*) FROM qt.h GROUP BY b;
+   b    | count 
+--------+-------
+ mirror |     1
+(1 row)
+
+:last
+  side  | reason |           detail           
+--------+--------+----------------------------
+ mirror | routed | quicksilver.route = mirror
+(1 row)
+
+-- the mark, not renewed: after the window it is unreadable, as 0/0 is
+SELECT quicksilver.report_starting('qt.h');
+ report_starting 
+-----------------
+ 
+(1 row)
+
+SELECT pg_sleep(31);
+ pg_sleep 
+----------
+ 
+(1 row)
+
+SELECT b, count(*) FROM qt.h GROUP BY b;
+  b   | count 
+------+-------
+ heap |     4
+(1 row)
+
+:last
+ side |           reason           |                                           detail                                           
+------+----------------------------+--------------------------------------------------------------------------------------------
+ heap | mirror is not fresh enough | qt.h: its mirror on this node is reported unreadable (halted, rebuilding or not published)
 (1 row)
 
 DROP SCHEMA qt, qtm CASCADE;

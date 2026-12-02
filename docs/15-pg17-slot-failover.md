@@ -111,6 +111,45 @@ slot-loss-vs-silence. Three times now:
 Clearing the GUC makes the run converge, which is the proof that this — and not
 slot sync itself — was the failure.
 
+### The empty value (measured 2026-12-01)
+
+The opposite mistake has no error either. The sidecar's slot is a failover slot, on the
+primary, one per Pod. With `synchronized_standby_slots` empty the primary decodes for it
+without waiting for any standby. Measured on PostgreSQL 17.12 with `pg_recvlogical` in
+place of the sidecar: the standby's walsender was frozen, 200 rows were committed, the
+primary was killed and the standby promoted. The consumer held ids 1..300; the new
+primary had 1..100. With the standby's physical slot named, the consumer held 1..100 and
+nothing diverged.
+
+The synced slot does survive the promotion and can be consumed. Its confirmed position is
+then behind what the consumer applied, and the first commit on the new primary had a
+commit LSN below the consumer's applied position: a mirror that resumes by LSN alone
+would skip it. The plugin neither sets nor checks the setting; the sidecar logs a WARN
+when it is empty. The experiment used failover slots only, and did not run the sidecar.
+
+### The same case with the sidecar (measured 2026-12-02)
+
+`validate/real/failover_diverge.py` reproduces it with the sidecar itself. A third
+standby's walsender is stopped on the primary while 400 commits are made and applied by
+the mirror; the primary is killed, the standby is promoted and writes 50 rows on the new
+timeline, and the sidecar's standby is rebuilt from it. The sidecar resumed from the
+synced slot, which was behind the mirror: the mirror kept 351 rows of the abandoned
+history, and 50 rows carried the abandoned values where the new primary had written
+others, because commits below the mirror's position are skipped.
+
+The mirror now records the timeline each position was decoded on, and on every resume
+compares it with the server's timeline history. A table whose position lies above the
+fork of its timeline is re-snapshotted, with a WARN naming the fork, and is neither
+ready nor reported while it waits. After that the mirror equals the new primary's heap
+(three runs). With `synchronized_standby_slots` naming the standby, nothing is
+re-snapshotted and the mirror still equals the heap. So an empty setting now costs a
+snapshot per affected table at a promotion, not wrong data.
+
+A position recorded before timelines were recorded has none: on a server that has been
+promoted it is resumed only at or below the earliest fork, and re-snapshotted once
+otherwise. That rule, the state of readiness during the re-snapshot, and a position
+exactly at the fork are unit-tested only. The script is not run in CI.
+
 ### Product consequences
 
 1. **Promotion must reset `synchronized_standby_slots` on the new primary** to

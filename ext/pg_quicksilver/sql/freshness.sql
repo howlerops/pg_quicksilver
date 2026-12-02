@@ -78,6 +78,8 @@ SELECT h.b, g.b FROM qt.h h JOIN qt.g g ON g.id = h.id ORDER BY h.id;
 RESET quicksilver.max_lag;
 SELECT quicksilver.report_applied_lsn('qt.g', pg_current_wal_insert_lsn() + 100000000);
 SELECT quicksilver.report_applied_lsn('qt.h', pg_current_wal_insert_lsn());
+-- the report with the last change to the table: accepted; on a standby it is what lets a statement past the position route (validate/real/fresh_position.py)
+SELECT quicksilver.report_applied_lsn('qt.h', pg_current_wal_insert_lsn(), '0/1');
 INSERT INTO qt.filler VALUES ('one more record');     -- the node moves on, by a few bytes
 SELECT b, count(*) FROM qt.h GROUP BY b;
 :last
@@ -128,6 +130,30 @@ SELECT b, count(*) FROM qt.h GROUP BY b;
 -- a report made on this primary vouches for it here (the regression harness's
 -- report, primary_report.sh): the same LSN, fresh, and routed again
 SELECT quicksilver.report_applied_lsn('qt.h', pg_current_wal_insert_lsn() + 100000000);
+SELECT b, count(*) FROM qt.h GROUP BY b;
+:last
+
+-- ---------------------------------------------------------------- a sidecar that is starting
+-- The mark a starting sidecar leaves (docs/40, "Starting"): nothing is read for the table, and the
+-- reason says the sidecar is starting, not that the table is halted. A statement waits for the report
+-- only on a standby (validate/real/restart_window.py). A mark that is not renewed runs out after
+-- QS_STARTING_WINDOW_MS (30 s) and is then the same as 0/0.
+SELECT quicksilver.report_starting('qt.h');
+SELECT b, count(*) FROM qt.h GROUP BY b;
+:last
+SELECT applied_lsn IS NULL AS no_lsn, fresh FROM quicksilver.mirror_status() WHERE heap = 'qt.h'::regclass;
+-- a 0/0 report (halted) replaces the mark
+SELECT quicksilver.report_applied_lsn('qt.h', '0/0');
+SELECT b, count(*) FROM qt.h GROUP BY b;
+:last
+-- the mark, and then the report it was waiting for: routed again
+SELECT quicksilver.report_starting('qt.h');
+SELECT quicksilver.report_applied_lsn('qt.h', pg_current_wal_insert_lsn() + 100000000);
+SELECT b, count(*) FROM qt.h GROUP BY b;
+:last
+-- the mark, not renewed: after the window it is unreadable, as 0/0 is
+SELECT quicksilver.report_starting('qt.h');
+SELECT pg_sleep(31);
 SELECT b, count(*) FROM qt.h GROUP BY b;
 :last
 

@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -37,12 +38,21 @@ import (
 // What a reader sees WHILE it runs is decided by beginSnapshot, and is never
 // an empty table: that is a state the source did not have.
 func (t *Table) Snapshot(ctx context.Context, conn *pgx.Conn, atLSN string) (int, error) {
+	// The relation the rows are read from, by OID, in the same snapshot as the
+	// rows (the caller's transaction): what the contents will say they are of.
+	rel, err := RelationOID(ctx, conn, t.Qualified)
+	if err != nil {
+		return 0, err
+	}
+	if rel == 0 {
+		return 0, fmt.Errorf("%s: there is no such table on the source", t.Qualified)
+	}
 	old, err := t.beginSnapshot()
 	if err != nil {
 		return 0, err
 	}
 	kept := t.ahead
-	n, err := t.snapshotRows(ctx, conn, atLSN)
+	n, err := t.snapshotRows(ctx, conn, atLSN, rel)
 	if err != nil {
 		if kept {
 			// The manifest on disk is still the previous one and State is not.
@@ -118,7 +128,18 @@ func (t *Table) canHold(paths []string) bool {
 	return held <= max
 }
 
-func (t *Table) snapshotRows(ctx context.Context, conn *pgx.Conn, atLSN string) (int, error) {
+// RelationOID is the OID of the source relation qualified names (schema.table),
+// read on conn; zero when there is no such relation. Read in the snapshot the
+// rows are read in, it is the identity the rows belong to.
+func RelationOID(ctx context.Context, conn *pgx.Conn, qualified string) (uint32, error) {
+	schema, name, _ := strings.Cut(qualified, ".")
+	var oid uint32
+	err := conn.QueryRow(ctx, "SELECT COALESCE(to_regclass($1)::oid, 0::oid)",
+		pgx.Identifier{schema, name}.Sanitize()).Scan(&oid)
+	return oid, err
+}
+
+func (t *Table) snapshotRows(ctx context.Context, conn *pgx.Conn, atLSN string, rel uint32) (int, error) {
 	rows, err := sourceQuery(ctx, conn, t.Qualified, t.Order)
 	if err != nil {
 		return 0, err
@@ -233,7 +254,8 @@ func (t *Table) snapshotRows(ctx context.Context, conn *pgx.Conn, atLSN string) 
 	t.State.DeltaFiles = nil
 	t.State.BaseRows = n
 	t.State.DeltaRows = 0
-	t.State.AppliedLSN = atLSN
+	t.State.AppliedLSN, t.State.Timeline = atLSN, DecodingTimeline()
+	t.State.Relation = rel
 	return n, t.finishSnapshot()
 }
 
@@ -309,5 +331,8 @@ func (t *Table) finishSnapshot() error {
 	// These rows were read from the source, by this binary: whatever the
 	// files they replace held, the new ones are at the current writer format.
 	t.freshContents = true
+	// The rows just read are keyed by the table's current key, so that is the
+	// key the manifest records, whatever a halted predecessor recorded (keychange.go).
+	t.State.KeyCols = slices.Clone(t.KeyCols)
 	return t.saveState()
 }

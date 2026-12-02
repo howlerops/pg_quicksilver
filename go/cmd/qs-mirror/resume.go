@@ -77,6 +77,171 @@ func planResume(applied map[string]string, confirmed uint64) []resnapshot {
 	return out
 }
 
+// planTimeline decides, per table, whether its applied position lies in the
+// server's history. It is planResume's second rule, and it exists because
+// planResume cannot see a fork at all.
+//
+// The failure it catches: the old primary decoded and sent transactions the
+// promoted standby never received, the mirror applied them, and the synced
+// slot on the new primary is BEHIND the mirror. planResume then resumes, the
+// floor in Table.Apply skips the new primary's commits that lie below the
+// mirror's position, and the mirror keeps rows the new primary never had. The
+// LSN is the same number on both histories, so only the timeline tells them
+// apart.
+//
+// applied and recorded map each table to its applied LSN and the timeline that
+// LSN was decoded on (0 when no timeline was recorded). cur and forks are the
+// server's timeline and its history (changestream.Streaming.Timeline).
+func planTimeline(applied map[string]string, recorded map[string]uint32,
+	cur uint32, forks []changestream.TimelineFork) []resnapshot {
+	var out []resnapshot
+	for table, lsn := range applied {
+		at := changestream.ParseLSN(lsn)
+		if at == 0 {
+			continue // no position, or one planResume already names
+		}
+		if reason, ok := timelineVerdict(at, recorded[table], cur, forks); !ok {
+			out = append(out, resnapshot{table, reason})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Table < out[j].Table })
+	return out
+}
+
+// planIdentity decides, per table, whether the source relation under its name
+// is still the relation its contents were read from. recorded maps each table
+// to the OID its contents came from (mirror.State.Relation; zero when none was
+// recorded); current maps each table to the OID the source has under the name
+// now (zero when there is none, and then there is nothing to compare).
+//
+// It exists because the name is all the stream carries, and a table dropped
+// and created again under the same name is a different relation. The drop is
+// not in the stream at all (a DROP fires no ddl_command_end), and the publication
+// stops sending the table when it is dropped and does not send the new one until
+// the sidecar adds it again at its next start. So the rows written to the new
+// relation before that are never sent, while the slot moves on past them: the
+// mirror keeps the old relation's rows, misses the new one's, and says it is
+// caught up. A table whose identity is in doubt is re-snapshotted: the
+// snapshot is taken after the publication is repaired (ensurePublication runs
+// before the resume), so it holds every row the stream will not carry.
+func planIdentity(recorded, current map[string]uint32) []resnapshot {
+	var out []resnapshot
+	for table, cur := range current {
+		if cur == 0 {
+			continue
+		}
+		switch rec := recorded[table]; {
+		case rec == 0:
+			out = append(out, resnapshot{table,
+				"no source relation was recorded for its contents, so they cannot be shown to be of the relation now under that name"})
+		case rec != cur:
+			out = append(out, resnapshot{table, fmt.Sprintf(
+				"the source relation under that name is now OID %d, and the contents were read from OID %d: "+
+					"the table was dropped and created again, and the rows written to the new one were not streamed",
+				cur, rec)})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Table < out[j].Table })
+	return out
+}
+
+// relationReplaced is evolve's refusal, at a DDL barrier, to go on with a table
+// whose source relation has been replaced: the plan names the tables, and the
+// caller takes them out of service until the restart re-snapshots them.
+type relationReplaced struct {
+	plan []resnapshot
+}
+
+func (e *relationReplaced) Error() string {
+	parts := make([]string, 0, len(e.plan))
+	for _, r := range e.plan {
+		parts = append(parts, r.Table+": "+r.Reason)
+	}
+	return "a mirrored table's source relation was replaced; it will be re-snapshotted: " + strings.Join(parts, "; ")
+}
+
+// timelineVerdict says whether a position applied through LSN applied, decoded
+// on timeline recorded, can be resumed on a server now on timeline cur whose
+// history is forks. ok is true when it can; otherwise reason says why not.
+//
+//	recorded == cur           the position was decoded on the server's own
+//	                          timeline: no fork has come between. Resume.
+//	recorded is an ancestor   at or below its fork, the history it came from
+//	                          is the server's up to there. Resume. Above the
+//	                          fork, the server abandoned that history. Re-snapshot.
+//	recorded is not in the    it cannot be shown to be the server's history at
+//	history, or is ahead     all. Re-snapshot.
+//	recorded == 0 (unknown)   the decoding timeline is not known. On timeline 1
+//	                          no fork can exist. Past it, the position is safe
+//	                          only when it is at or below the EARLIEST fork, which
+//	                          is at or below the fork of whichever ancestor it
+//	                          came from. Anything above re-snapshots.
+//
+// The unknown rule is the conservative one. It costs a re-snapshot of each
+// table once, after an upgrade, on a server that has been promoted. The slot's
+// confirmed position is not used for it: a slot behind the mirror is what a
+// healthy restart that replays a prefix looks like too, so it cannot tell the
+// two apart.
+func timelineVerdict(applied uint64, recorded, cur uint32, forks []changestream.TimelineFork) (reason string, ok bool) {
+	switch {
+	case recorded == 0:
+		if cur <= 1 {
+			return "", true
+		}
+		if len(forks) == 0 {
+			return fmt.Sprintf("no timeline was recorded for its position, and the server is on timeline %d "+
+				"with no history to check it against", cur), false
+		}
+		earliest := forks[0].End
+		for _, f := range forks[1:] {
+			if f.End < earliest {
+				earliest = f.End
+			}
+		}
+		if applied <= earliest {
+			return "", true
+		}
+		return fmt.Sprintf("no timeline was recorded for its position, and the server is on timeline %d after "+
+			"a promotion; the position is past the earliest fork (%s), so it may lie in an abandoned history",
+			cur, pglogrepl.LSN(earliest)), false
+	case recorded == cur:
+		return "", true
+	case recorded > cur:
+		return fmt.Sprintf("its position was decoded on timeline %d, which is ahead of the server's timeline %d",
+			recorded, cur), false
+	}
+	for _, f := range forks {
+		if f.TLI != recorded {
+			continue
+		}
+		if applied <= f.End {
+			return "", true
+		}
+		return fmt.Sprintf("its position %s was decoded on timeline %d, which ended at %s: the mirror holds "+
+			"changes from a history the server abandoned after that point",
+			pglogrepl.LSN(applied), recorded, pglogrepl.LSN(f.End)), false
+	}
+	return fmt.Sprintf("its position was decoded on timeline %d, which is not in the server's history "+
+		"(the server is on timeline %d), so it cannot be shown to be the server's history", recorded, cur), false
+}
+
+// mergePlans joins two plans into one, sorted by table. Where both name a table,
+// the first plan's reason is kept: it is planResume's, and the first to say so.
+func mergePlans(a, b []resnapshot) []resnapshot {
+	seen := map[string]bool{}
+	var out []resnapshot
+	for _, p := range [][]resnapshot{a, b} {
+		for _, r := range p {
+			if !seen[r.Table] {
+				seen[r.Table] = true
+				out = append(out, r)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Table < out[j].Table })
+	return out
+}
+
 // slotConfirmedLSN reads the slot's confirmed position from the primary. A slot
 // with none is an error rather than a zero: zero would compare as "behind every
 // table" and wave the resume through, which is the bug this file exists for.

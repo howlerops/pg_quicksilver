@@ -37,11 +37,12 @@ func TestHaltedTableKeepsItsRegistryRow(t *testing.T) {
 		t.Fatal("a halt marked the registry dirty: the registry would be written for node state")
 	}
 
-	// The node's own answer is the report: 0/0 for the halted table, and 0/0 for
-	// the healthy one too until this process has vouched for it (blank.go).
+	// The node's own answer is the report: 0/0 for the halted table. The healthy one
+	// has nothing to report until this process has vouched for it: its starting mark
+	// (blank.go) stands, so the reporter sends nothing for it ("").
 	got := e.lsns()
-	if len(got) != 2 || got["public.accounts"] != "0/0" || got["public.events"] != "0/0" {
-		t.Fatalf("this node's reports %v; want both 0/0 before anything is vouched for", got)
+	if len(got) != 2 || got["public.accounts"] != "0/0" || got["public.events"] != "" {
+		t.Fatalf("this node's reports %v; want the halted table 0/0 and the healthy one left to its mark", got)
 	}
 }
 

@@ -131,11 +131,16 @@ const (
 	// encoding of compkey.go. A kind of its own so that a file of one kind is
 	// never read as the other, and a rowKey is never parsed as a uuid.
 	kidxComposite = 5
+	// kidxBool is a single boolean key: kidxBytes, with its keys "t" and "f"
+	// (keyBool). A kind of its own so that a file written when the key was
+	// spelled "true" or "false" fails the kind check and is rebuilt from the
+	// key column, as a stale numeric file is.
+	kidxBool = 6
 )
 
 // kidxHeaped is whether a kind keeps its keys in the heap.
 func kidxHeaped(kind int) bool {
-	return kind == kidxBytes || kind == kidxDecimal || kind == kidxComposite
+	return kind == kidxBytes || kind == kidxDecimal || kind == kidxComposite || kind == kidxBool
 }
 
 // kidxKeyWidth is the bytes of sort key in a record of each kind.
@@ -174,6 +179,8 @@ func (t *Table) kidxKind() int {
 		return kidxInt
 	case t.decimalKey:
 		return kidxDecimal
+	case t.boolKey:
+		return kidxBool
 	case arrowType(t.Columns[t.Key]) == uuidArrowType:
 		return kidxUUID
 	}
@@ -195,7 +202,7 @@ func kidxKeyOf(kind int, k rowKey) (kk kkey, text string, ok bool) {
 		}
 		text = k.String()
 		return kidxHash(text), text, true
-	case kidxBytes, kidxDecimal:
+	case kidxBytes, kidxDecimal, kidxBool:
 		if k.isNum {
 			return kkey{}, "", false
 		}
@@ -353,7 +360,7 @@ func decodeKidxHdr(b []byte) (kidxHdr, error) {
 		rows: le.Uint64(b[24:]), seq: le.Uint64(b[40:]),
 		size: le.Uint64(b[48:]), mtime: int64(le.Uint64(b[56:])),
 	}
-	if h.kind < kidxInt || h.kind > kidxComposite || int(le.Uint32(b[12:])) != kidxKeyWidth(h.kind) {
+	if h.kind < kidxInt || h.kind > kidxBool || int(le.Uint32(b[12:])) != kidxKeyWidth(h.kind) {
 		return kidxHdr{}, errors.New("kidx: key kind")
 	}
 	if !kidxHeaped(h.kind) && h.heapLen != 0 {
@@ -541,7 +548,7 @@ func (d *diskIndex) rowKeyAt(i int) rowKey {
 		return rowKey{num: int64(k.hi), lo: k.lo, isUUID: true}
 	}
 	b, _ := d.keyBytes(i)
-	if d.kind == kidxDecimal || d.kind == kidxComposite {
+	if d.kind == kidxDecimal || d.kind == kidxComposite || d.kind == kidxBool {
 		return rowKey{str: string(b)} // canonical when it was written, never parsed
 	}
 	return keyStringFor(keyText, string(b))

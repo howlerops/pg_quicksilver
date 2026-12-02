@@ -84,9 +84,15 @@ def main():
     hr = heap.execute(Q).fetchone()
     r, d, _ = ask(strict)
     say(d[0] == "heap" and r == hr, f"strict, after ONE write: answered by the {d[0]} ({d[1]}: {d[2][:150]}), equal to the heap: {r == hr}")
+    # The bound is WAL bytes, and the gap is what the sidecar's report lags the replay by. That
+    # includes WAL that is not the table's changes (autovacuum's and pruning records after an
+    # earlier bulk update), so the expectation is read from the gap, not assumed: within the bound
+    # the mirror answers with its older answer, past it the heap does.
+    gap = heap.execute("SELECT pg_last_wal_replay_lsn() - applied_lsn FROM quicksilver.mirror_status() WHERE heap = 'public.orders'::regclass").fetchone()[0]
     r, d, _ = ask(loose)
-    say(d[0] == "mirror" and r == r0 and r != hr,
-        f"max_lag = 1MB, after one write: answered by the {d[0]} with the mirror's older answer {r}; the heap says {hr} (this is what the setting asks for)")
+    within = int(gap) <= 1 << 20
+    ok = (d[0] == "mirror" and within and r == r0 and r != hr) or (d[0] == "heap" and not within and r == hr)
+    say(ok, f"max_lag = 1MB, after one write, {int(gap)} WAL bytes behind: answered by the {d[0]} ({'the mirror answer ' + str(r) if d[0] == 'mirror' else d[2][:110]}); the heap says {hr}")
     # more than the bound
     p.execute("UPDATE public.orders SET amount = amount + 0.01 WHERE id BETWEEN 2 AND 20000")
     replayed(p, heap)

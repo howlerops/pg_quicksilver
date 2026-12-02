@@ -50,7 +50,16 @@ import (
 )
 
 type State struct {
-	AppliedLSN string   `json:"applied_lsn"`
+	AppliedLSN string `json:"applied_lsn"`
+	// Timeline is the server timeline AppliedLSN was decoded on (timeline.go).
+	// Zero when unknown: a state written before timelines were recorded.
+	Timeline uint32 `json:"timeline,omitempty"`
+	// Relation is the OID of the source relation the contents were read from
+	// (snapshot.go). Zero when none was recorded: a state written before this
+	// was. The NAME of a table says nothing about which relation it is: a table
+	// dropped and created again keeps its name, and nothing in the change
+	// stream says the first one is gone (resume.go, planIdentity).
+	Relation   uint32   `json:"relation,omitempty"`
 	BaseFiles  []string `json:"base_files"`
 	DeltaFiles []string `json:"delta_files"`
 	Seq        int      `json:"seq"`
@@ -120,6 +129,14 @@ type State struct {
 	// column named by the option and absent here is still served as text. See
 	// numeric_optin.go.
 	NumericScales map[string]int32 `json:"numeric_scales,omitempty"`
+
+	// KeyCols is the primary key the files were keyed by, in key order. It is
+	// what a restart compares the live catalog against: a primary key changed
+	// by ALTER TABLE while the sidecar was down is then found, not resumed
+	// under the new key (keychange.go). Empty on a mirror written before this
+	// was recorded; such a mirror adopts the live key at its first start and
+	// says so.
+	KeyCols []string `json:"key_cols,omitempty"`
 }
 
 type Table struct {
@@ -158,6 +175,8 @@ type Table struct {
 	// decimalKey is whether the primary key is a numeric, whose identity is
 	// its value and not its spelling. See keyMode in index.go.
 	decimalKey bool
+	// boolKey is whether the primary key is a single boolean column: keyBool.
+	boolKey bool
 
 	// notNull is the columns the caller says the source declares NOT NULL
 	// now, which a file written now holds as REQUIRED. See nullability.go.
@@ -335,17 +354,6 @@ func NewKeyed(root, schema, table string, keys []string, cols map[string]string,
 			return nil, fmt.Errorf("%s.%s: primary key column %s is not a column of the table", schema, table, c)
 		}
 	}
-	if len(keys) > 1 {
-		// A boolean's Go value prints as true and false; the stream sends t and f.
-		// A single boolean key has the same problem and is left as it was; a
-		// composite one is refused by name, since it would never match.
-		for _, c := range keys {
-			if pt := strings.ToLower(strings.TrimSpace(cols[c])); pt == "boolean" || pt == "bool" {
-				return nil, fmt.Errorf("%s.%s: composite primary key member %s is boolean, which the mirror cannot key (not supported)",
-					schema, table, c)
-			}
-		}
-	}
 	t := &Table{
 		Qualified: schema + "." + table,
 		Key:       keys[0],
@@ -357,6 +365,7 @@ func NewKeyed(root, schema, table string, keys []string, cols map[string]string,
 	if len(keys) == 1 {
 		t.numericKey = keyModeOf(cols[keys[0]]) == keyInt
 		t.decimalKey = keyModeOf(cols[keys[0]]) == keyDecimal
+		t.boolKey = keyModeOf(cols[keys[0]]) == keyBool
 	}
 	for _, sub := range []string{"base", "delta", "dv", "index"} {
 		if err := os.MkdirAll(filepath.Join(t.Dir, sub), 0o755); err != nil {
@@ -379,7 +388,7 @@ func NewKeyed(root, schema, table string, keys []string, cols map[string]string,
 	// re-snapshot.
 	t.wm.disk, t.wm.mem, t.wm.halted = t.State.AppliedLSN, t.State.AppliedLSN, t.State.Halted != ""
 	if w, err := ReadWatermark(root); err == nil {
-		t.State.AppliedLSN = effectiveLSN(t.Qualified, t.State.AppliedLSN, w)
+		t.State.AppliedLSN, t.State.Timeline = effectiveApplied(t.Qualified, t.State.AppliedLSN, t.State.Timeline, w)
 		t.wm.mem = t.State.AppliedLSN
 	}
 	t.noteFormats()
@@ -700,6 +709,12 @@ func (t *Table) saveState() error {
 	if t.broken {
 		return ErrNeedsReopen
 	}
+	// A manifest with no recorded key takes the key the table is built with.
+	// A recorded key is never overwritten here: a halted table keeps the key
+	// its files were keyed by, which is what the halt is about.
+	if len(t.State.KeyCols) == 0 {
+		t.State.KeyCols = slices.Clone(t.KeyCols)
+	}
 	// Two things the manifest records about its own files, brought up to
 	// date here because this is the one place every manifest passes through:
 	// which writer wrote each (format.go), and which opted-in numeric columns
@@ -856,6 +871,13 @@ type ApplyStats struct {
 	Upserts    int
 	Deletes    int
 	AppliedLSN string
+	// Phases is where this Apply's wall time went, by phase: the staging of
+	// changes (stage), the elision, carry-forward and index work of each flush,
+	// the delta files written (write_files), the deletion vectors (markdead and
+	// index_dead), the manifest (save_state) and the files retired (discard).
+	// The sidecar sums it over the tables of a tick and logs it when the tick
+	// overruns (cmd/qs-mirror/tick.go).
+	Phases map[string]time.Duration
 }
 
 // ApplyChunkChanges is how many row-changes of a LARGE transaction Apply holds
@@ -916,6 +938,20 @@ type applyRun struct {
 	// doomed are files a TRUNCATE inside this batch orphaned. They are removed
 	// only after the manifest that no longer names them is durable.
 	doomed []string
+
+	// phases and mark time the Apply, one lap at a time (ApplyStats.Phases).
+	phases map[string]time.Duration
+	mark   time.Time
+}
+
+// lap charges the time since the previous lap to the named phase.
+func (a *applyRun) lap(name string) {
+	now := time.Now()
+	if a.phases == nil {
+		a.phases = map[string]time.Duration{}
+	}
+	a.phases[name] += now.Sub(a.mark)
+	a.mark = now
 }
 
 func (a *applyRun) reset() {
@@ -975,6 +1011,7 @@ func (t *Table) apply(txns []changestream.Transaction) (ApplyStats, error) {
 	// would retire, on the third chunk, the generation the manifest on disk
 	// still names — and a reader would find its vector gone mid-transaction.
 	t.deferDead = map[fileID]*deadSet{}
+	a.mark = time.Now()
 
 	// Per-table LSN floor. A transaction this table has already applied is
 	// skipped, and the reason is not idempotence — the mirror is upsert-by-key,
@@ -1018,6 +1055,7 @@ func (t *Table) apply(txns []changestream.Transaction) (ApplyStats, error) {
 	if err := a.flush(); err != nil {
 		return ApplyStats{}, err
 	}
+	a.lap("stage")
 
 	// Everything is written. Publish: one new generation per vector that
 	// changed, then the manifest that names them and the new delta files.
@@ -1033,9 +1071,10 @@ func (t *Table) apply(txns []changestream.Transaction) (ApplyStats, error) {
 		//
 		// The first Apply of a process still writes: its publish is what
 		// collects the files a previous process retired (publisher.sweep).
-		t.State.AppliedLSN = last
+		t.advance(last)
 		t.noteApplied(last)
 		a.stats.AppliedLSN = last
+		a.stats.Phases = a.phases
 		return a.stats, nil
 	}
 	if len(pending) > 0 {
@@ -1047,15 +1086,19 @@ func (t *Table) apply(txns []changestream.Transaction) (ApplyStats, error) {
 			return ApplyStats{}, err
 		}
 	}
-	t.State.AppliedLSN = last
+	a.lap("markdead")
+	t.advance(last)
 	if err := t.saveState(); err != nil {
 		return ApplyStats{}, err
 	}
+	a.lap("save_state")
 	t.noteApplied(last)
 	// Through the grace, not unlinked: the snapshot published a moment ago
 	// names these, and a reader that started on it is entitled to finish.
 	t.discard(a.doomed)
+	a.lap("discard")
 	a.stats.AppliedLSN = last
+	a.stats.Phases = a.phases
 	return a.stats, nil
 }
 
@@ -1162,6 +1205,7 @@ func (a *applyRun) truncate() {
 // the positions it supersedes collected. It publishes nothing.
 func (a *applyRun) flush() error {
 	t := a.t
+	a.lap("stage")
 	upserts, order, deletes, moved := a.upserts, a.order, a.deletes, a.moved
 	a.reset()
 	if len(upserts) == 0 && len(deletes) == 0 {
@@ -1177,6 +1221,7 @@ func (a *applyRun) flush() error {
 	if err != nil {
 		return err
 	}
+	a.lap("elide")
 
 	// Which of these changes can be stored as they arrived, as a patch on the
 	// row already in the base file, and which have to be expanded into whole
@@ -1195,9 +1240,11 @@ func (a *applyRun) flush() error {
 	// chunk of this transaction wrote, that is the earlier chunk's delta file:
 	// closed, on disk, and not yet in any manifest, which does not matter to a
 	// read by position.
+	a.lap("classify")
 	if err := t.carryForward(upserts, asPatch, moved); err != nil {
 		return err
 	}
+	a.lap("carry_forward")
 
 	// Tombstones, in two kinds. A whole-row write supersedes both the row the
 	// mirror holds and any patch standing on it. A PATCH supersedes only the
@@ -1256,6 +1303,7 @@ func (a *applyRun) flush() error {
 		if err := t.markDead(byFile); err != nil {
 			return err
 		}
+		a.lap("index_dead")
 		// A deleted key has no current location. Leaving it in the index would
 		// make a later re-insert of the same key tombstone the wrong row.
 		for k := range deletes {
@@ -1273,6 +1321,7 @@ func (a *applyRun) flush() error {
 		if err := t.writeUpserts(order, upserts, asPatch); err != nil {
 			return err
 		}
+		a.lap("write_files")
 		// After the writes, so the locations the hashes attach to are current.
 		t.noteHashes(upserts, asPatch, elided)
 	}

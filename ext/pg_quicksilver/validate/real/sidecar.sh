@@ -28,6 +28,8 @@ start)
 stop|kill9)
   sig=TERM; [ "$1" = kill9 ] && sig=KILL
   kill -$sig "$(pid)" 2>/dev/null
-  for _ in $(seq 1 100); do kill -0 "$(pid)" 2>/dev/null || exit 0; sleep 0.1; done; exit 1 ;;
+  # a graceful stop finishes the publish or compaction it is in: up to 60 s, not 10. A stop that returns
+  # before the process is gone leaves the next start refused ("already running") and the test on the old one.
+  for _ in $(seq 1 600); do kill -0 "$(pid)" 2>/dev/null || exit 0; sleep 0.1; done; exit 1 ;;
 *) echo "usage: $0 start|stop|kill9" >&2; exit 2 ;;
 esac

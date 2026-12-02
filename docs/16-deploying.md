@@ -545,7 +545,8 @@ is a configuration error instead, because the mirror cannot create its slots.
 
 | Setting | Value | Why | If missing |
 |---|---|---|---|
-| `sync_replication_slots` | `"on"` | a failover resumes the mirror's slots instead of re-snapshotting every table (docs/14, docs/15) | warning |
+| `sync_replication_slots` | `"on"` | the standby keeps a synced copy of each Pod's slot (docs/14, docs/15). A promoted Pod drops its own slot and takes a new snapshot when it mirrors again ("Orphaned per-Pod slots"). The other Pods resume from the synced copies of their slots on the new primary | warning |
+| `synchronized_standby_slots` | the physical slot names of the standbys (the slots CloudNativePG creates for them) | without it the primary decodes for a mirror's slot without waiting for any standby, so after a failover a mirror can hold transactions the promoted standby never received (docs/15, "The empty value") | not set or checked by the plugin: the sidecar logs a WARN at each start when it is empty. Left empty, a promotion costs a re-snapshot of each table that had decoded past the fork (docs/15, "The same case with the sidecar"); it does not cost correct data. Name only slots that exist; a missing name stalls decoding |
 | `hot_standby_feedback` | `"on"` | a vacuum on the primary does not cancel a query on a replica (docs/30 for the standby side) | warning |
 | `max_replication_slots` | at least instances + 4 | one slot per mirroring replica, plus headroom | warning if the default 32 is too small; **error** if set lower |
 | `max_wal_senders` | at least 2 × instances + 4 | each mirroring standby is a logical walsender, and each standby is a physical one | warning; PostgreSQL's default is 10, which covers six instances |
@@ -595,7 +596,7 @@ exist at `release-<minor>/releases/cnpg-<version>.yaml`.
 | | |
 |---|---|
 | pg_duckdb | 1.2.2 (DuckDB 2.0.1), the pin. It reads the mirror. See Engine versions above. |
-| `pg_quicksilver.so`, `pg_quicksilver.control`, `pg_quicksilver--0.1.sql` | built from `ext/pg_quicksilver` against the same PostgreSQL major (PGXS, `postgresql-server-dev-17`, nothing else) |
+| `pg_quicksilver.so`, `pg_quicksilver.control`, `pg_quicksilver--0.2.sql`, `pg_quicksilver--0.1--0.2.sql` | built from `ext/pg_quicksilver` against the same PostgreSQL major (PGXS, `postgresql-server-dev-17`, nothing else) |
 
 `deploy/Dockerfile` has a target for it, published as
 `ghcr.io/howlerops/pg_quicksilver-postgres:17-<version>`:
@@ -928,24 +929,80 @@ pg_duckdb build and have not been measured on a newer pg_duckdb or DuckDB.
 
 A mirrored table needs a primary key. A composite key is supported: the sidecar keys the
 table by all the key's columns, in key order, each member encoded with its length so that
-no two distinct tuples collide. The members may be of any type a single-column key may be,
-except boolean, which is refused by name for a composite key. A table with a single-column
+no two distinct tuples collide. The members may be of any type a single-column key may
+be, boolean included. A table with a single-column
 key keeps the format and code path it had; an existing mirror opens without a new
 snapshot. A composite key costs a little more memory per row (measured once each at
 1,000,000 rows on a loaded machine: about 88 bytes for a `bigint` key, 92 for
-`(bigint, int)`, 106 for `(uuid, int)`). `ALTER TABLE` changing a table's primary key is
-not handled. `qs-verify` compares heap and mirror by the primary key.
+`(bigint, int)`, 106 for `(uuid, int)`). `qs-verify` compares heap and mirror by the
+primary key.
 
-### Upgrading the allowlist
+The mirror records each table's key columns. A table is halted, with the old and the new
+key named in the reason, when a DDL barrier or a restart finds that the primary key has
+changed or is gone, that the replica identity is `NOTHING`, or that it is `USING INDEX` on
+an index that does not hold the key; `DEFAULT` and `FULL` pass. Routed reads of it go to
+the heap. It recovers by the rebuild of "A halted table", which is refused while the
+identity still cannot carry the key. A mirror written before this was recorded adopts the
+live key at its first start and says so in the log; a key changed before that cannot be
+detected.
 
-`quicksilver.allowlist` is seeded when the extension is created. A newer library in a
-database created by an older one keeps the older rows: constructs added since stay on the
-heap, which is safe and silent. There is no upgrade script yet. Until there is, either
-recreate the extension (`DROP EXTENSION pg_quicksilver CASCADE; CREATE EXTENSION
-pg_quicksilver;` on the primary with the sidecar stopped: the sidecar registers its
-mirrors again when it starts) or insert the new rows from `pg_quicksilver--0.1.sql` by
-hand. `quicksilver.unsafe_constructs('<statement>')` lists every construct that keeps a
+### Upgrading the extension
+
+`quicksilver.allowlist` is seeded by each release's install script, and a release can add
+SQL objects. An existing database takes them with `ALTER EXTENSION pg_quicksilver UPDATE`,
+which runs that release's upgrade script (0.1 to 0.2: `pg_quicksilver--0.1--0.2.sql`). No
+`DROP EXTENSION` is needed, and none should be done: it discards an operator's allowlist
+rows, per-table `max_lag_bytes` and join-domain rows.
+
+1. Install the new library and SQL files on every node and restart each one. The library
+   is preloaded, and the new SQL names C functions an old library does not have.
+2. On the primary: `SET lock_timeout = '5s'; ALTER EXTENSION pg_quicksilver UPDATE;` and
+   again if it times out. It holds `ACCESS EXCLUSIVE` on `quicksilver.allowlist` for about
+   150 ms (measured on a loaded machine). Routed reads do not wait for it: they are
+   answered from the heap meanwhile.
+
+Do not run the update while any node still runs an older library. Libraries before 0.2
+ignore an allowlist option they do not know, so they would admit a new construct without
+its check. From 0.2 on, such a row is not loaded and is reported.
+
+What the script does to rows: it inserts the rows this release adds, and nothing else. A
+row an operator added is kept; a seed row an operator deleted stays deleted (it would come
+back only if a later release adds that key again); no privilege is touched. Until the
+update runs, the new constructs stay on the heap, `quicksilver.allowlist_problems()` shows
+the version mismatch, each backend warns once and the sidecar logs it once. Nothing is
+refused for it. There is no downgrade script.
+`quicksilver.unsafe_constructs('<statement>')` lists every construct that keeps a
 statement on the heap.
+
+Mixed versions. A 0.2 library on a database still at 0.1 SQL keeps reporting every table;
+a table that is starting is not marked so until the update runs (logged once per node). A
+standby still on the old library that replays the 0.2 SQL keeps answering correctly from
+its heap, but while a table is starting on it, its reports stop until it runs the 0.2
+library. So run the update only after every node has the new library.
+
+Going back. The only way to 0.1 is `pg_dump`, `DROP EXTENSION pg_quicksilver`, then
+`CREATE EXTENSION pg_quicksilver VERSION '0.1'` under the 0.1 library. That removes the
+operator's allowlist rows and deletions, the registry, the join domains and
+`quicksilver.lakes`. `quicksilver.ddl_log` and the lake files stay. Re-apply the
+operator's rows from the dump and restart every sidecar so it registers its tables again.
+
+Dump and restore. `pg_dump` carries the operator's allowlist changes, not a copy of the
+seed: the rows that differ from their shipped form and the operator's own rows
+(`quicksilver.allowlist_override`), and the shipped keys the operator deleted
+(`quicksilver.allowlist_deleted`). `CREATE EXTENSION` restores the shipped rows and the
+restore applies those two tables to them: a changed shipped row keeps the operator's
+values, a deleted one stays deleted, and a shipped row the operator did not touch takes
+the new release's form. A restore that skips triggers (`pg_restore --disable-triggers` on
+a data-only restore, or `session_replication_role = replica`) applies none of them. The
+library then refuses what they name: a row the operator deleted is not loaded, nor is a
+row whose recorded values differ. `quicksilver.allowlist_problems()` lists each, and
+`SELECT quicksilver.allowlist_reapply();` (owner only) applies both tables. The
+registry's applied position is cleared, so a restored node answers from the heap until a
+sidecar reports. Lake files are not in a dump; the sidecar rebuilds them.
+
+A promoted server. The first start of this sidecar against a server that has been promoted
+re-snapshots, once, each table whose stored position predates timeline recording and lies
+past the earliest fork. Size that before upgrading a large mirror.
 
 ### Before the base backup
 
@@ -1122,7 +1179,15 @@ QS_BLOOM_COLUMNS=off
 
 ### Upgrading a mirror written by an older sidecar
 
-Nothing is rewritten on upgrade. Older files hold every integer as `BIGINT`,
+One thing is rebuilt. A mirror written before the sidecar recorded which relation its
+contents were read from (the source table's OID) cannot be shown to belong to the table
+now under that name, so the first start of the new sidecar re-snapshots every mirrored
+table once. Each table is not ready, and its statements are answered by the heap, until
+its snapshot is done; plan the upgrade for a quiet hour if the tables are large. After
+that a re-snapshot for this reason happens only when a table is dropped and created
+again under the same name.
+
+Nothing else is rewritten on upgrade. Older files hold every integer as `BIGINT`,
 every float as `DOUBLE`, `uuid` and `bytea` as text and unconstrained `numeric`
 as `DECIMAL(38,9)`; they stay as they are until the table's next base rewrite
 (compaction), and until then a table has both kinds of file. The view casts
@@ -1363,7 +1428,7 @@ would take the primary out of its Services. The gauge `quicksilver_stood_down`
 shows the state to a dashboard, and it clears when the node is a standby again.
 
 **Registry rows of tables nobody mirrors.** Each sidecar keeps a claim row in
-`quicksilver.sidecar_claims` (one per pod, refreshed every 30s, under the registry
+`quicksilver.sidecar_claims` (one per pod, refreshed every `QS_CLAIM_GRACE`/12, 5 minutes at the default, under the registry
 lock): the tables it is configured for and when it last said so. The janitor on
 the primary (the sidecar that runs on the primary pod) removes a table's registry
 row, its join rows and its mirror view only when

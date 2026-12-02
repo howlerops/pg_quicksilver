@@ -46,6 +46,7 @@ INSERT INTO quicksilver.mirrors (heap, mirror) VALUES ('qt.h', 'qt.h');
 DELETE FROM quicksilver.allowlist;
 SELECT quicksilver.register_mirror('qt.h', 'qt.h');
 SELECT quicksilver.report_applied_lsn('qt.h', '0/0');
+SELECT quicksilver.report_applied_lsn('qt.h', '0/0', '0/0');
 SET quicksilver.allow_unsafe = on;
 
 -- no privilege on the heap table: the heap's own error, and nothing from the mirror

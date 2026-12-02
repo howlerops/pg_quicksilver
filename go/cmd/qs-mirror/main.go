@@ -23,7 +23,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -140,6 +142,16 @@ func main() {
 			log.Info("pprof listening", "addr", addr)
 			_ = http.ListenAndServe(addr, nil)
 		}()
+		// Blocking and mutex profiles cost something on every contended
+		// operation, so they are opt-in on top of the pprof endpoint:
+		// QS_PROFILE_BLOCK_NS=1000 records every block of a microsecond or
+		// more; QS_PROFILE_MUTEX=5 samples one contention in five.
+		if n, err := strconv.Atoi(os.Getenv("QS_PROFILE_BLOCK_NS")); err == nil && n > 0 {
+			runtime.SetBlockProfileRate(n)
+		}
+		if n, err := strconv.Atoi(os.Getenv("QS_PROFILE_MUTEX")); err == nil && n > 0 {
+			runtime.SetMutexProfileFraction(n)
+		}
 	}
 
 	h := health.New(o.freshnessSLO)
@@ -451,6 +463,16 @@ func clearStaleSyncSlots(ctx context.Context, o options, log *slog.Logger) error
 	return err
 }
 
+// emptyStandbyWait reports whether the primary's synchronized_standby_slots, as
+// SHOW returns it, names no standby at all. It is the condition warnStaleSyncSlots
+// reports. Only a replica runs that check (runMirror), and a replica is by
+// definition a standby of this primary, so the setting is needed whenever this
+// returns true. Whether the value is right is not decided here: a name that
+// does not exist is the other failure, and that one is reported separately.
+func emptyStandbyWait(raw string) bool {
+	return strings.TrimSpace(raw) == ""
+}
+
 // warnStaleSyncSlots says out loud when the PRIMARY is configured to hold
 // logical decoding back for a slot that does not exist.
 //
@@ -475,7 +497,19 @@ func warnStaleSyncSlots(ctx context.Context, conn *pgx.Conn, slot string, log *s
 	if err := conn.QueryRow(ctx, "SHOW synchronized_standby_slots").Scan(&raw); err != nil {
 		return // not fatal: this is a diagnostic, not a dependency
 	}
-	if strings.TrimSpace(raw) == "" {
+	if emptyStandbyWait(raw) {
+		// The opposite hazard to the one above, and no error either. The
+		// primary decodes for this slot without waiting for any standby, so
+		// after a failover the promoted standby can lack transactions this
+		// mirror has already applied (docs/15). Not a stale name: nothing is
+		// named at all. Measured with pg_recvlogical in place of the sidecar:
+		// the consumer held 200 rows the promoted standby never had.
+		log.Warn("synchronized_standby_slots is empty on the primary: no standby holds "+
+			"logical decoding back, so after a failover this mirror can hold transactions "+
+			"the promoted standby never received, and resume past them",
+			"slot", slot,
+			"fix", "on the primary: ALTER SYSTEM SET synchronized_standby_slots = '<physical slot of each standby>' "+
+				"(the slots CNPG creates for the standbys), then SELECT pg_reload_conf(); name only slots that exist")
 		return
 	}
 	var missing []string
@@ -531,6 +565,9 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 	}
 
 	tables := map[string]*mirror.Table{}
+	// keyFaults holds, per table, a primary-key or replica-identity cause that
+	// the live catalog still has. A rebuild cannot cure it, so it is refused.
+	keyFaults := map[string]string{}
 	// Every way out of here abandons these Tables: supervise calls runMirror
 	// again and that opens new ones. Left open, each kept its key index mapped
 	// and a timer that would go on unlinking files in a directory the new
@@ -565,6 +602,32 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 		}
 		if err := t.AttachJoinDomains(jd); err != nil {
 			return fmt.Errorf("%s: %w", qualified, err)
+		}
+		// The key the files were keyed by, against the catalog's (keychange.go).
+		// A table that already halted keeps its reason.
+		adopted, fault := t.CheckKeyOnStart()
+		if adopted {
+			log.Warn("adopted the live primary key: this mirror records no key (written before "+
+				"keys were recorded), so a primary key changed while the sidecar was down before "+
+				"this version cannot be detected",
+				"table", qualified, "key", strings.Join(keys, ","))
+		}
+		// The replica identity the catalog has now: a NOTHING identity, or one
+		// that does not carry the key, is a fault a rebuild does not cure.
+		replKind, replCols, err := ddl.ReplicaIdentity(ctx, conn, schema, name)
+		if err != nil {
+			return fmt.Errorf("%s: %w", qualified, err)
+		}
+		if identFault := t.KeyFault(keys, replKind, replCols); identFault != "" {
+			keyFaults[qualified] = identFault
+			if fault == "" {
+				fault = identFault
+			}
+		}
+		if fault != "" && t.Halted() == "" {
+			if err := t.Halt(fault); err != nil {
+				return err
+			}
 		}
 		if t.BackfillDue() {
 			// Configured but not complete: the files were written before the
@@ -603,6 +666,16 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 	for q, t := range tables {
 		haltedNow[q] = t.Halted()
 	}
+	// A rebuild does not cure a replica identity that still does not carry the
+	// key: the request is refused, the table stays out of service, and the
+	// reason says what to change first.
+	for q, reason := range keyFaults {
+		if requested[q] && haltedNow[q] != "" {
+			log.Error("rebuild refused: the cause is still present", "table", q, "reason", reason)
+			_ = os.Remove(filepath.Join(tables[q].Dir, rebuildMarker))
+			requested[q] = false
+		}
+	}
 	hplan := planHalted(haltedNow, requested)
 	for _, q := range hplan.Stale {
 		log.Warn("discarding a rebuild request for a table that is not halted",
@@ -637,6 +710,16 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 	st.Failover = true
 	spool.attach(st)
 	defer spool.attach(nil)
+
+	// The timeline this stream reads, before anything is snapshotted or applied:
+	// every position recorded from here on carries it (mirror/timeline.go), and
+	// the resume decision below checks the recorded ones against this history.
+	cur, forks, err := st.Timeline(ctx)
+	if err != nil {
+		return fmt.Errorf("read the server's timeline: %w", err)
+	}
+	mirror.SetDecodingTimeline(cur)
+	log.Info("decoding on the server's timeline", "timeline", cur, "forks", len(forks))
 
 	consistent, created, err := st.CreateSlot(ctx)
 	if err != nil {
@@ -705,6 +788,9 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 			return fmt.Errorf("cannot compare the mirror with its slot, so will not resume: %w", err)
 		}
 		applied := make(map[string]string, len(tables))
+		recorded := make(map[string]uint32, len(tables))
+		relation := make(map[string]uint32, len(tables))
+		current := make(map[string]uint32, len(tables))
 		for q, t := range tables {
 			// A halted table's applied_lsn stopped when it halted, so the
 			// comparison would always say "re-snapshot" — which is the rebuild
@@ -713,8 +799,21 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 				continue
 			}
 			applied[q] = t.State.AppliedLSN
+			recorded[q] = t.State.Timeline
+			// The relation the source has under the name now, and the one the
+			// contents were read from (planIdentity). Read here, before the plan.
+			rel, err := mirror.RelationOID(ctx, conn, q)
+			if err != nil {
+				return fmt.Errorf("cannot read the source relation of %s, so will not resume: %w", q, err)
+			}
+			current[q] = rel
+			relation[q] = t.State.Relation
 		}
-		plan := planResume(applied, confirmed)
+		// planResume compares with the slot; planTimeline with the server's
+		// history; planIdentity with the relation under each name. A table any of
+		// them names is re-snapshotted, and says why.
+		plan := mergePlans(mergePlans(planResume(applied, confirmed), planTimeline(applied, recorded, cur, forks)),
+			planIdentity(relation, current))
 		// The rebuilds an operator asked for go through the same path, for the
 		// same reason it exists: the stream resumes from the slot's older
 		// position, so the table needs a snapshot with an exact LSN floor.
@@ -722,6 +821,30 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 			plan = append(plan, resnapshot{q, "an operator asked for this halted table to be rebuilt (" +
 				rebuildMarker + " file)"})
 		}
+		// A table waiting for its re-snapshot is out of service until that
+		// snapshot is taken: readiness says so, and the reporter may not vouch
+		// for it (extension.go, awaitRebuild). Whatever way this attempt ends,
+		// the mark is taken off again, because the health object outlives the
+		// attempt and a table left marked would hold the Pod unready for good.
+		// A table already halted is not re-marked here; its halt is its own.
+		var awaiting []string
+		for _, r := range plan {
+			if tables[r.Table].Halted() == "" {
+				awaiting = append(awaiting, r.Table)
+				h.SetHalted(r.Table, "waiting for a re-snapshot: "+r.Reason)
+				ext.awaitRebuild(r.Table, true)
+			}
+		}
+		release := func() {
+			for _, q := range awaiting {
+				if tables[q].Halted() == "" {
+					h.ClearHalted(q)
+				}
+				ext.awaitRebuild(q, false)
+			}
+			awaiting = nil
+		}
+		defer release()
 		// resnapshotTables stops at the first table that fails. If that table
 		// failed because the source holds something it cannot represent, it is
 		// halted (or stays halted) and the others are tried again without it;
@@ -760,6 +883,7 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 				}
 			}
 		}
+		release()
 		log.Info("resuming from the existing slot", "slot", o.slot,
 			"confirmed", pglogrepl.LSN(confirmed))
 		if err := st.Start(ctx, 0); err != nil {
@@ -1099,9 +1223,11 @@ func pump(
 					if t.Halted() != "" {
 						continue
 					}
-					if _, err := t.Apply([]changestream.Transaction{marker}); err != nil {
+					stats, err := t.Apply([]changestream.Transaction{marker})
+					if err != nil {
 						return fmt.Errorf("idle advance: %w", err)
 					}
+					tt.applied(stats.Phases)
 				}
 				if err := st.Confirm(ctx, marker.NextLSN); err != nil {
 					return fmt.Errorf("idle confirm: %w", err)
@@ -1235,7 +1361,12 @@ func pump(
 			if t.Halted() != "" {
 				continue
 			}
-			if _, err := t.Apply(head); err != nil {
+			stats, err := t.Apply(head)
+			// What this table's mirror now holds of head (extension.go lastChanges): the
+			// bound a report of this table carries. Before anything is confirmed or the
+			// applied position moves past head.
+			ext.appliedTo(t.Qualified, head)
+			if err != nil {
 				// Either this table cannot continue — it is halted, durably,
 				// and the others apply this same batch — or the process cannot.
 				// classifyTableError (halt.go) is where that is decided.
@@ -1243,6 +1374,7 @@ func pump(
 					return fmt.Errorf("apply: %w", herr)
 				}
 			}
+			tt.applied(stats.Phases)
 		}
 		pacer.spend(time.Now())
 		ext.observe(tables) // a table that just halted is reported unreadable at once
@@ -1299,6 +1431,7 @@ func pump(
 			ext.pumpIdle(appliedThrough)
 			reportedEarly = true
 		}
+		tt.done("report_early")
 
 		var headLSN string
 		_ = conn.QueryRow(ctx, "SELECT pg_current_wal_lsn()::text").Scan(&headLSN)
@@ -1327,6 +1460,18 @@ func pump(
 			// an error; what comes back here is the catalog being unreadable
 			// or a manifest that could not be written.
 			if err := evolve(ctx, log, h, conn, tables); err != nil {
+				// A replaced relation takes its table out of service now, not at
+				// the restart: the next attempt re-snapshots it (resume.go). Until
+				// then the reporter may not vouch for it (awaitRebuild).
+				var rr *relationReplaced
+				if errors.As(err, &rr) {
+					for _, r := range rr.plan {
+						log.Error("source relation replaced; taking the table out of service until it is re-snapshotted",
+							"table", r.Table, "why", r.Reason)
+						h.SetHalted(r.Table, "waiting for a re-snapshot: "+r.Reason)
+						ext.awaitRebuild(r.Table, true)
+					}
+				}
 				return err
 			}
 			if noteHalted(log, h, tables) == 0 {
@@ -1453,11 +1598,49 @@ func evolve(
 	ctx context.Context, log *slog.Logger, h *health.Health,
 	conn *pgx.Conn, tables map[string]*mirror.Table,
 ) error {
+	// Identity first, for every table, before any is changed: a barrier that
+	// is the CREATE of a table dropped and created again has the same columns
+	// and key, so the column diff below cannot see it (planIdentity).
+	recorded := make(map[string]uint32, len(tables))
+	current := make(map[string]uint32, len(tables))
+	for qualified, t := range tables {
+		if t.Halted() != "" {
+			continue
+		}
+		rel, err := mirror.RelationOID(ctx, conn, qualified)
+		if err != nil {
+			return err
+		}
+		current[qualified] = rel
+		recorded[qualified] = t.State.Relation
+	}
+	if plan := planIdentity(recorded, current); len(plan) > 0 {
+		return &relationReplaced{plan: plan}
+	}
 	for qualified, t := range tables {
 		if t.Halted() != "" {
 			continue
 		}
 		schema, name, _ := strings.Cut(qualified, ".")
+		// A changed primary key or replica identity is not a column change, so
+		// the column diff below cannot see it. It halts the table (keychange.go).
+		keys, err := ddl.PrimaryKeyColumns(ctx, conn, schema, name)
+		if errors.Is(err, ddl.ErrNoPrimaryKey) {
+			keys = nil
+		} else if err != nil {
+			return err
+		}
+		replKind, replCols, err := ddl.ReplicaIdentity(ctx, conn, schema, name)
+		if err != nil {
+			return err
+		}
+		if reason := t.KeyFault(keys, replKind, replCols); reason != "" {
+			if err := t.Halt(reason); err != nil {
+				return err
+			}
+			recordHalt(log, h, qualified, t)
+			continue
+		}
 		live, liveOrder, err := ddl.LiveColumns(ctx, conn, schema, name)
 		if err != nil {
 			return err

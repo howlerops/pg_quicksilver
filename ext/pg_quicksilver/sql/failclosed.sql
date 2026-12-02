@@ -242,6 +242,74 @@ INSERT INTO quicksilver.allowlist (kind, ident, options, verified_by) VALUES ('o
 SELECT * FROM quicksilver.allowlist_problems();
 SELECT b FROM qt.h WHERE ts < now() AND id = 1;
 DELETE FROM quicksilver.allowlist WHERE verified_by = 'regression test';
+-- an option this library does not know: the row is not loaded, the problem is reported, and the
+-- construct it names stays on the heap
+INSERT INTO quicksilver.allowlist (kind, ident, options, verified_by)
+  VALUES ('operator', '&(integer,integer)', '{cmp,some_future_option}', 'regression test');
+SELECT * FROM quicksilver.allowlist_problems();
+SELECT b FROM qt.h WHERE a & 3 >= 0 AND id = 1;
+:last
+DELETE FROM quicksilver.allowlist WHERE verified_by = 'regression test';
+-- the same row without the unknown option admits the construct: the option is what refused it
+INSERT INTO quicksilver.allowlist (kind, ident, options, verified_by)
+  VALUES ('operator', '&(integer,integer)', '{cmp}', 'regression test');
+SELECT * FROM quicksilver.allowlist_problems();
+SELECT b FROM qt.h WHERE a & 3 >= 0 AND id = 1;
+:last
+DELETE FROM quicksilver.allowlist WHERE verified_by = 'regression test';
+
+-- A restore that skipped its triggers (pg_restore --disable-triggers, session_replication_role = replica)
+-- leaves the operator's changes in allowlist_override and allowlist_deleted, unapplied. The load refuses
+-- what they name: the row the operator deleted, the row whose recorded values differ, and a recorded row
+-- that is not in allowlist (which admits nothing). quicksilver.allowlist_reapply() applies them, and the
+-- section restores the rows it changed at the end. Each statement is its own transaction: a routed read
+-- after a write in the same transaction is refused by design (the mirror cannot see that write).
+CREATE TEMP TABLE qs_fc_saved AS SELECT * FROM quicksilver.allowlist
+  WHERE (kind, ident) IN (('feature', 'limit'), ('feature', 'order_by'));
+SELECT count(*) AS saved_rows FROM qs_fc_saved;
+SELECT count(*) AS override_rows_before FROM quicksilver.allowlist_override;
+SELECT count(*) AS deleted_rows_before FROM quicksilver.allowlist_deleted;
+CREATE TEMP TABLE qs_fc_deleted AS SELECT * FROM quicksilver.allowlist_deleted;
+CREATE TEMP TABLE qs_fc_override AS SELECT * FROM quicksilver.allowlist_override;
+SET session_replication_role = replica;
+INSERT INTO quicksilver.allowlist_deleted (kind, ident) VALUES ('feature', 'limit');
+INSERT INTO quicksilver.allowlist_override (kind, ident, collation_rule, volatility, options, verified_by, note)
+  VALUES ('feature', 'order_by', 'none', 'immutable', '{}', 'docs/40 equality harness, pg_duckdb 1.2.0', 'operator: changed');
+INSERT INTO quicksilver.allowlist_override (kind, ident, collation_rule, volatility, options, verified_by, note)
+  VALUES ('feature', 'regress added', 'none', 'immutable', '{}', 'regression test', NULL);
+SET session_replication_role = origin;
+-- a statement on allowlist: the triggers skipped above do not run, but this one invalidates the loaded list
+DELETE FROM quicksilver.allowlist WHERE false;
+SELECT * FROM quicksilver.allowlist_problems() ORDER BY 1;
+-- order_by is not admitted (its recorded row differs) and limit is not admitted (the operator deleted it)
+SELECT b FROM qt.h ORDER BY id;
+:last
+SELECT b FROM qt.h ORDER BY id LIMIT 2;
+:last
+SELECT kind, ident FROM quicksilver.unsafe_constructs('SELECT b FROM qt.h ORDER BY id LIMIT 2') WHERE kind <> 'relation' ORDER BY 1, 2;
+SELECT quicksilver.allowlist_reapply();
+SELECT * FROM quicksilver.allowlist_problems() ORDER BY 1;
+-- order_by is applied and admitted again; limit stays deleted, so the statement with LIMIT stays on the heap
+SELECT b FROM qt.h ORDER BY id;
+:last
+SELECT b FROM qt.h ORDER BY id LIMIT 2;
+:last
+-- put the list back as it was: the rows reapply changed, and the rows the section recorded
+SET session_replication_role = replica;
+DELETE FROM quicksilver.allowlist_override;
+INSERT INTO quicksilver.allowlist_override SELECT * FROM qs_fc_override;
+DELETE FROM quicksilver.allowlist_deleted;
+INSERT INTO quicksilver.allowlist_deleted SELECT * FROM qs_fc_deleted;
+DELETE FROM quicksilver.allowlist WHERE (kind, ident) IN (('feature', 'limit'), ('feature', 'order_by'), ('feature', 'regress added'));
+INSERT INTO quicksilver.allowlist SELECT * FROM qs_fc_saved;
+SET session_replication_role = origin;
+DELETE FROM quicksilver.allowlist WHERE false;
+SELECT count(*) AS deleted_rows_after FROM quicksilver.allowlist_deleted;
+SELECT count(*) AS override_rows_after FROM quicksilver.allowlist_override;
+SELECT * FROM quicksilver.allowlist_problems() ORDER BY 1;
+SELECT b FROM qt.h ORDER BY id;
+:last
+DROP TABLE qs_fc_saved, qs_fc_deleted, qs_fc_override;
 
 DROP SCHEMA qt, qtm, qt2 CASCADE;
 SELECT quicksilver.prune();

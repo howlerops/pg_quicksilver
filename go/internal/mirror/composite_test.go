@@ -142,17 +142,6 @@ func TestCompositeKeyOfTemporalMembers(t *testing.T) {
 	}
 }
 
-// TestCompositeKeyRefusesBooleanMembers: a boolean member's Go value does not
-// print as pgoutput's t and f, so its key would never match the stream's. It is
-// refused by name rather than mirrored wrong.
-func TestCompositeKeyRefusesBooleanMembers(t *testing.T) {
-	_, err := NewKeyed(t.TempDir(), "public", "b", []string{"ok", "id"},
-		map[string]string{"ok": "boolean", "id": "bigint"}, []string{"ok", "id"})
-	if err == nil || !strings.Contains(err.Error(), "boolean") {
-		t.Fatalf("NewKeyed with a boolean member: err = %v, want a refusal naming boolean", err)
-	}
-}
-
 // TestSingleKeyTableIsKeyedAsBefore: a one-column key goes through exactly the
 // code it always did, so its keys and its index kind are those of the release
 // before composite keys.

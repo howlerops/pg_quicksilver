@@ -194,6 +194,11 @@ setup.execute("CREATE FUNCTION fz.total(int) RETURNS numeric LANGUAGE sql STABLE
 setup.execute("CREATE FUNCTION fz.guarded(int) RETURNS bigint LANGUAGE plpgsql AS $$ DECLARE n bigint; BEGIN "
               "BEGIN SELECT count(*) INTO n FROM public.orders WHERE customer_id = $1; PERFORM 1/(n - n); "
               "EXCEPTION WHEN division_by_zero THEN RETURN n; END; RETURN -1; END $$")
+# Without a fresh mirror on this server nothing is routed, and the run would prove nothing about routing:
+# a server that is the primary needs validate/real/primary_report.sh first (it vouches for the lake).
+fresh = setup.execute("SELECT count(*) FROM quicksilver.mirror_status() WHERE fresh").fetchone()[0]
+if fresh == 0:
+    sys.exit("no mirror relation is fresh on this server: run validate/real/primary_report.sh first")
 cols = [r[0] for r in setup.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = 'quicksilver' AND table_name = 'reason_stats'")]
 if "statements" not in cols:
     sys.exit(f"quicksilver.reason_stats has columns {cols}")
@@ -209,7 +214,7 @@ for c in (off, on):
 
 rng = random.Random(args.seed)
 before = routed(setup)
-n_stmt = n_diff = n_err = n_lost = 0
+n_stmt = n_diff = n_err = n_lost = n_select = 0
 kinds = {}
 for i in range(args.scripts):
     seed = rng.getrandbits(48)
@@ -217,6 +222,7 @@ for i in range(args.scripts):
     b = run(on, gen(random.Random(seed), "fz.w_on"))
     script = gen(random.Random(seed), "fz.w")
     n_stmt += len(script)
+    n_select += sum(1 for _, sql, _, _ in script if sql.lstrip().upper().startswith("SELECT"))
     n_err += sum(1 for r in a if r[0] == "error")
     if a != b or ("CONNECTION LOST",) in a + b:
         n_diff += 1
@@ -243,8 +249,8 @@ for i in range(args.scripts):
 
 answered = routed(setup) - before
 print("statements by first word: " + ", ".join(f"{k} {v}" for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])))
-print(f"scripts: {args.scripts}   statements: {n_stmt}   errors (the same on both sides): {n_err}   "
-      f"answered by the mirror with the router on: {answered}")
+print(f"scripts: {args.scripts}   statements: {n_stmt} (SELECT {n_select})   errors (the same on both sides): {n_err}   "
+      f"answered by the mirror with the router on: {answered} ({100.0 * answered / max(1, n_select):.1f}% of the SELECTs)")
 print(f"scripts that differed: {n_diff}   connections lost: {n_lost}")
 setup.execute("DROP SCHEMA fz CASCADE")
 sys.exit(0 if n_diff == 0 and answered > 0 else 1)

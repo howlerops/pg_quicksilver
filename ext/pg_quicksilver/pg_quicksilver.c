@@ -76,6 +76,7 @@
 #include "tcop/tcopprot.h"
 #include "tcop/utility.h"
 #include "utils/acl.h"
+#include "utils/date.h"
 #include "utils/array.h"
 #include "utils/backend_status.h"
 #include "utils/builtins.h"
@@ -104,6 +105,13 @@ PG_MODULE_MAGIC;
 
 #define QS_SCHEMA			"quicksilver"
 #define QS_EXTENSION		"pg_quicksilver"
+/*
+ * The version of the SQL objects this library expects (pg_quicksilver.control's default_version).
+ * A database whose extension is another version runs with what that version has: the allowlist
+ * rows and objects this library's release added are missing there, so the constructs they admit stay
+ * on the heap. qs_check_sql_version says so; ALTER EXTENSION pg_quicksilver UPDATE brings it here.
+ */
+#define QS_SQL_VERSION		"0.2"
 #define QS_SCAN_NAME		"QuicksilverRoute"
 #define QS_DUCKDB_SCAN_NAME	"DuckDBScan"
 #define QS_GENERIC_PENALTY	1.0e10
@@ -120,7 +128,7 @@ PG_MODULE_MAGIC;
 #define QS_ZONE_HOUR	2
 /* the statement casts a date to timestamptz (timestamptz(date)): the "timezone_date" table admits the zone */
 #define QS_ZONE_CAST	4
-/* The role the mirror side runs as; created by pg_quicksilver--0.1.sql (docs/40, "Ordinary roles") */
+/* The role the mirror side runs as; created by pg_quicksilver--0.2.sql (docs/40, "Ordinary roles") */
 #define QS_MIRROR_ROLE		"quicksilver_mirror_reader"
 
 /* ---------------------------------------------------------------- GUCs */
@@ -279,6 +287,14 @@ typedef struct QsLsnEntry
 {
 	QsLsnKey	key;
 	XLogRecPtr	lsn;
+	/*
+	 * The last commit that changed this table's mirror, at or before lsn: the mirror
+	 * holds the table as of lsn, and no change to the table lies in (last, lsn]
+	 * (quicksilver.report_applied_lsn's third argument, docs/40 "Starting" and
+	 * qs_fresh_at). Invalid when the report did not say (the two-argument form), in
+	 * which case the mirror vouches for exactly lsn.
+	 */
+	XLogRecPtr	last;
 	TimestampTz at;
 	/*
 	 * The role and timeline the node had when this LSN was reported. A report
@@ -289,7 +305,24 @@ typedef struct QsLsnEntry
 	 */
 	bool		in_recovery;
 	TimeLineID	tli;
+	/*
+	 * The sidecar has started (or started an attempt) and will report for this
+	 * table, but has not yet: quicksilver.report_starting. Its LSN is invalid.
+	 * `at` is when the mark was set, and the mark is good only for
+	 * QS_STARTING_WINDOW_MS after that (qs_starting_now). The sidecar does not
+	 * renew a table it has not vouched for yet, so that window counts from the
+	 * start. It renews a table whose report is pending on replay, while it says so.
+	 */
+	bool		starting;
 } QsLsnEntry;
+
+/*
+ * How long after a sidecar's start a mark of "starting" is a promise that a report
+ * is coming (qs_applied_at). Past it the mark is a plain 0/0: a sidecar killed while it
+ * was starting must not make statements wait for it. The statement's own budget
+ * (quicksilver.freshness_wait and friends) still caps every wait.
+ */
+#define QS_STARTING_WINDOW_MS 30000
 
 /*
  * The timeline this node is on now: the replay timeline while it is a standby
@@ -490,8 +523,10 @@ static MemoryContext qs_cache_cxt = NULL;
 static bool qs_cache_valid = false;
 static bool qs_loading = false;		/* qs_load_registry runs: nothing may use the registry */
 static int	qs_in_ext = 0;			/* hooks and SQL functions of this extension on the stack */
+static int	qs_pinned = 0;			/* planner calls on the stack: each may hold registry pointers (qs_retire_sweep) */
 static List *qs_retired = NIL;		/* earlier generations of qs_cache_cxt: deleted by qs_retire_sweep */
 static bool qs_installed = false;	/* the extension exists in this database */
+static bool qs_version_warned = false;	/* this backend has said that the extension SQL is not QS_SQL_VERSION */
 static uint64 qs_registry_fp = 0;	/* digest of the registry as loaded (qs_registry_digest); 0 when not installed */
 static bool qs_registry_blocked = false;	/* the last load could not lock the registry tables without waiting */
 static Oid	qs_mirrors_relid = InvalidOid;
@@ -508,6 +543,13 @@ static Oid	qs_lakes_relid = InvalidOid;
  * without the table has no join rewrites.
  */
 static Oid	qs_joins_relid = InvalidOid;
+
+/*
+ * quicksilver.allowlist_override and allowlist_deleted: the operator's changes to the allowlist (see
+ * qs_fix_load below). Optional, as join_domains is: an extension without them has none to apply.
+ */
+static Oid	qs_allowover_relid = InvalidOid;
+static Oid	qs_deleted_relid = InvalidOid;
 static List *qs_join_rows = NIL;	/* QsJoinRow, in qs_cache_cxt */
 static bool qs_join_domains = true;	/* quicksilver.join_domains */
 static int	qs_join_keys_now = 0;	/* rewritten by the decision being made: EXPLAIN */
@@ -515,6 +557,8 @@ static List *qs_join_used_now = NIL;	/* the join domain columns those rewrites c
 static int	qs_zone_flags_now = 0;	/* the decision being made: QS_ZONE_* of the time zone it depends on */
 static char *qs_fold_zone_now = NULL;	/* the TimeZone the decision folded in, if it folded a stable value (qs_fold_stamp) */
 static char *qs_fold_xact_now = NULL;	/* the transaction the decision folded in (start:lxid), if it read the clock */
+static List *qs_fold_list = NIL;	/* the stable folds of the decision being made (QS_FOLD_MARK) */
+static List *qs_fold_used_now = NIL;	/* the expressions the mirror's parameters come from, in $n order */
 
 /*
  * The one operator the rewrite compares companions with: =(bigint,bigint), and
@@ -651,6 +695,7 @@ typedef struct QsPin
 {
 	Oid			heap;
 	XLogRecPtr	lsn;
+	XLogRecPtr	last;			/* see QsLsnEntry.last */
 } QsPin;
 static bool qs_xact_pinned = false;
 static int	qs_npins = 0;
@@ -671,13 +716,15 @@ typedef enum QsApplied
 	QS_APPLIED_NONE,			/* nothing reported for it on this node */
 	QS_APPLIED_BLOCKED,			/* reported 0/0: not to be read here */
 	QS_APPLIED_UNVOUCHED,		/* reported in another role or on another timeline */
-	QS_APPLIED_UNPINNED			/* registered after this transaction's snapshot was fixed */
+	QS_APPLIED_UNPINNED,		/* registered after this transaction's snapshot was fixed */
+	QS_APPLIED_STARTING			/* the sidecar is starting and will report: the only state a statement waits in */
 } QsApplied;
 
 /* the plan whose freshness was decided when it was made, in this transaction; used once */
 static void *qs_gated_plan = NULL;
 static double qs_gated_waited_ms = 0;
 static LocalTransactionId qs_gated_lxid = InvalidLocalTransactionId;
+static TimestampTz qs_gated_stmt = 0;	/* the client statement that made it */
 
 typedef struct QsLast
 {
@@ -708,6 +755,8 @@ void		_PG_init(void);
 
 PG_FUNCTION_INFO_V1(qs_changed);
 PG_FUNCTION_INFO_V1(qs_report_applied_lsn);
+PG_FUNCTION_INFO_V1(qs_report_applied_lsn_last);
+PG_FUNCTION_INFO_V1(qs_report_starting);
 PG_FUNCTION_INFO_V1(qs_report_join_complete);
 PG_FUNCTION_INFO_V1(qs_mirror_status);
 PG_FUNCTION_INFO_V1(qs_check);
@@ -821,7 +870,8 @@ qs_relcache_cb(Datum arg, Oid relid)
 	if (!qs_cache_valid)
 		return;
 	if (relid == InvalidOid || relid == qs_mirrors_relid || relid == qs_allowlist_relid ||
-		relid == qs_lakes_relid || relid == qs_joins_relid)
+		relid == qs_lakes_relid || relid == qs_joins_relid || relid == qs_allowover_relid ||
+		relid == qs_deleted_relid)
 		qs_cache_valid = false;
 	else if (qs_watch_hash && hash_search(qs_watch_hash, &relid, HASH_FIND, NULL))
 		qs_cache_valid = false;
@@ -897,6 +947,203 @@ qs_array_has(TupleTableSlot *slot, int attno, const char *what)
 	return false;
 }
 
+/*
+ * The first option of a row that this library does not know, or NULL. An option narrows what an
+ * entry admits (cmp_only, constpos, zonecast, ...). A library that ignored one it did not know would
+ * admit the construct without that option's check, which is what an older library reading a newer
+ * release's rows would do. Such a row is not loaded: the construct stays on the heap.
+ */
+static const char *
+qs_array_unknown(TupleTableSlot *slot, int attno)
+{
+	static const char *const known[] = {"typmod", "finite", "io", "cmp", "cmp_only", "errors", "zone",
+		"constpos", "bucket", "zonecast", "hour", NULL};
+	bool		isnull;
+	Datum		d = slot_getattr(slot, attno, &isnull);
+	Datum	   *elems;
+	bool	   *nulls;
+	int			n,
+				i,
+				k;
+
+	if (isnull)
+		return NULL;
+	deconstruct_array_builtin(DatumGetArrayTypeP(d), TEXTOID, &elems, &nulls, &n);
+	for (i = 0; i < n; i++)
+	{
+		char	   *o;
+
+		if (nulls[i])
+			continue;
+		o = TextDatumGetCString(elems[i]);
+		for (k = 0; known[k] != NULL; k++)
+			if (strcmp(o, known[k]) == 0)
+				break;
+		if (known[k] == NULL)
+			return o;
+	}
+	return NULL;
+}
+
+/*
+ * The operator's changes to the allowlist (docs/16, "Dump and restore"). allowlist_override holds the rows
+ * that differ from their shipped form and the operator's own rows; allowlist_deleted the shipped keys the
+ * operator deleted. A restore that ran its triggers applies both to allowlist. One that did not
+ * (pg_restore --disable-triggers, session_replication_role = replica) leaves them unapplied, and the load
+ * refuses what they name rather than admit it: an allowlist row the operator deleted is not loaded, a row
+ * whose recorded values differ is not loaded, and a recorded row that is not in allowlist admits nothing.
+ * Each is a problem that names the fix, quicksilver.allowlist_reapply(), which applies both tables.
+ */
+#define QS_FIX_KEYLEN 320
+#define QS_REAPPLY_HINT "SELECT quicksilver.allowlist_reapply() applies allowlist_override and allowlist_deleted"
+
+typedef struct QsFixEntry
+{
+	char		key[QS_FIX_KEYLEN];	/* kind, '\037', ident; zero-filled, and the hash compares all of it */
+	char	   *value;			/* the row's other columns as text (qs_row_value); NULL for a deletion */
+	bool		matched;		/* an allowlist row with this key was seen by the load */
+} QsFixEntry;
+
+static bool
+qs_fix_key(char *buf, const char *kind, const char *ident)
+{
+	int			n;
+
+	memset(buf, 0, QS_FIX_KEYLEN);
+	n = snprintf(buf, QS_FIX_KEYLEN, "%s\037%s", kind, ident);
+	return n > 0 && n < QS_FIX_KEYLEN;
+}
+
+/* the columns after kind and ident, as text: equal strings are equal rows */
+static char *
+qs_row_value(TupleTableSlot *slot)
+{
+	StringInfoData s;
+	int			att;
+
+	initStringInfo(&s);
+	for (att = 3; att <= 7; att++)
+	{
+		bool		isnull;
+		Datum		d = slot_getattr(slot, att, &isnull);
+
+		if (isnull)
+			appendStringInfoString(&s, "\001");
+		else if (att == 5)
+		{
+			/* through the type's output function: array_out needs the FmgrInfo that DirectFunctionCall does not set */
+			Oid			out;
+			bool		varlena;
+
+			getTypeOutputInfo(TEXTARRAYOID, &out, &varlena);
+			appendStringInfoString(&s, OidOutputFunctionCall(out, d));
+		}
+		else
+			appendStringInfoString(&s, TextDatumGetCString(d));
+		appendStringInfoChar(&s, '\037');
+	}
+	return s.data;
+}
+
+static List *
+qs_append_valid(List *l, Oid relid)
+{
+	return OidIsValid(relid) ? list_append_unique_oid(l, relid) : l;
+}
+
+/*
+ * The keys of an operator-change table: allowlist_deleted (withvalue false) or allowlist_override (true).
+ * NULL when the table is not there, and nothing is applied from it.
+ */
+static HTAB *
+qs_fix_load(Oid relid, Snapshot snap, bool withvalue)
+{
+	HASHCTL		ctl;
+	HTAB	   *h;
+	Relation	rel;
+	TableScanDesc scan;
+	TupleTableSlot *slot;
+
+	if (!OidIsValid(relid))
+		return NULL;
+	memset(&ctl, 0, sizeof(ctl));
+	ctl.keysize = QS_FIX_KEYLEN;
+	ctl.entrysize = sizeof(QsFixEntry);
+	ctl.hcxt = CurrentMemoryContext;
+	h = hash_create("quicksilver operator changes", 64, &ctl, HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+	rel = table_open(relid, AccessShareLock);
+	if (RelationGetDescr(rel)->natts != (withvalue ? 7 : 2))
+	{
+		qs_problem("%s: unexpected table shape", RelationGetRelationName(rel));
+		table_close(rel, AccessShareLock);
+		hash_destroy(h);
+		return NULL;
+	}
+	scan = table_beginscan(rel, snap, 0, NULL);
+	slot = table_slot_create(rel, NULL);
+	while (table_scan_getnextslot(scan, ForwardScanDirection, slot))
+	{
+		char	   *kind = qs_text_attr(slot, 1);
+		char	   *ident = qs_text_attr(slot, 2);
+		char		keybuf[QS_FIX_KEYLEN];
+		QsFixEntry *e;
+
+		if (!kind || !ident)
+			continue;
+		if (!qs_fix_key(keybuf, kind, ident))
+		{
+			qs_problem("%s %s: too long to be checked against the operator's changes, not admitted", kind, ident);
+			continue;
+		}
+		e = hash_search(h, keybuf, HASH_ENTER, NULL);
+		e->value = withvalue ? qs_row_value(slot) : NULL;
+		e->matched = false;
+	}
+	ExecDropSingleTupleTableSlot(slot);
+	table_endscan(scan);
+	table_close(rel, AccessShareLock);
+	return h;
+}
+
+/* A recorded row that no allowlist row of the load matched: it is not admitted, and the problem says so. */
+static void
+qs_fix_unmatched(HTAB *h)
+{
+	HASH_SEQ_STATUS seq;
+	QsFixEntry *e;
+
+	hash_seq_init(&seq, h);
+	while ((e = hash_seq_search(&seq)) != NULL)
+	{
+		char		name[QS_FIX_KEYLEN];
+		char	   *p;
+
+		if (e->matched)
+			continue;
+		memcpy(name, e->key, QS_FIX_KEYLEN);
+		for (p = name; *p; p++)
+			if (*p == '\037')
+				*p = ' ';
+		qs_problem("%s: the operator's row (allowlist_override) is not in allowlist, so it admits nothing; %s",
+				   name, QS_REAPPLY_HINT);
+	}
+}
+
+static void
+qs_fix_free(HTAB *h)
+{
+	HASH_SEQ_STATUS seq;
+	QsFixEntry *e;
+
+	if (h == NULL)
+		return;
+	hash_seq_init(&seq, h);
+	while ((e = hash_seq_search(&seq)) != NULL)
+		if (e->value != NULL)
+			pfree(e->value);
+	hash_destroy(h);
+}
+
 /* allowlist columns: kind, ident, collation, volatility, options, verified_by, note */
 static void
 qs_load_allowlist(Snapshot snap)
@@ -904,12 +1151,16 @@ qs_load_allowlist(Snapshot snap)
 	Relation	rel = table_open(qs_allowlist_relid, AccessShareLock);
 	TableScanDesc scan = table_beginscan(rel, snap, 0, NULL);
 	TupleTableSlot *slot = table_slot_create(rel, NULL);
+	HTAB	   *fix_del = NULL;
+	HTAB	   *fix_over = NULL;
 
 	if (RelationGetDescr(rel)->natts < 6)
 	{
 		qs_problem("allowlist: unexpected table shape");
 		goto done;
 	}
+	fix_del = qs_fix_load(qs_deleted_relid, snap, false);
+	fix_over = qs_fix_load(qs_allowover_relid, snap, true);
 	while (table_scan_getnextslot(scan, ForwardScanDirection, slot))
 	{
 		char	   *kind = qs_text_attr(slot, 1);
@@ -924,10 +1175,55 @@ qs_load_allowlist(Snapshot snap)
 
 		if (!kind || !ident || !coll || !vol)
 			continue;
+		if (fix_del != NULL || fix_over != NULL)
+		{
+			char		keybuf[QS_FIX_KEYLEN];
+			QsFixEntry *ov = NULL;
+
+			if (!qs_fix_key(keybuf, kind, ident))
+			{
+				qs_problem("%s %s: too long to be checked against the operator's changes, not admitted", kind, ident);
+				continue;
+			}
+			if (fix_over != NULL)
+			{
+				ov = hash_search(fix_over, keybuf, HASH_FIND, NULL);
+				if (ov != NULL)
+					ov->matched = true;
+			}
+			if (fix_del != NULL && hash_search(fix_del, keybuf, HASH_FIND, NULL) != NULL)
+			{
+				qs_problem("%s %s: the operator deleted it (allowlist_deleted), but the row is here: not loaded; %s",
+						   kind, ident, QS_REAPPLY_HINT);
+				continue;
+			}
+			if (ov != NULL)
+			{
+				char	   *now = qs_row_value(slot);
+				bool		same = strcmp(now, ov->value) == 0;
+
+				pfree(now);
+				if (!same)
+				{
+					qs_problem("%s %s: the row differs from the operator's (allowlist_override), so it is not loaded; %s",
+							   kind, ident, QS_REAPPLY_HINT);
+					continue;
+				}
+			}
+		}
 		if (!verified || verified[0] == '\0')
 		{
 			qs_problem("%s %s: no verified_by, ignored", kind, ident);
 			continue;
+		}
+		{
+			const char *unknown = qs_array_unknown(slot, 5);
+
+			if (unknown != NULL)
+			{
+				qs_problem("%s %s: option \"%s\" is not known to this library, ignored", kind, ident, unknown);
+				continue;
+			}
 		}
 		memset(&key, 0, sizeof(key));
 		if (strcmp(kind, "timezone") == 0)
@@ -1080,7 +1376,11 @@ qs_load_allowlist(Snapshot snap)
 		e->bucket = qs_array_has(slot, 5, "bucket");
 		e->zone_cast = qs_array_has(slot, 5, "zonecast");
 	}
+	if (fix_over != NULL)
+		qs_fix_unmatched(fix_over);
 done:
+	qs_fix_free(fix_del);
+	qs_fix_free(fix_over);
 	ExecDropSingleTupleTableSlot(slot);
 	table_endscan(scan);
 	table_close(rel, AccessShareLock);
@@ -2487,6 +2787,37 @@ qs_own_table(Oid nsp, Oid ext, const char *name)
 }
 
 /*
+ * The installed extension is not the version this library expects (an upgrade that has not been
+ * run, or one that ran on another release's library). The registry still loads and every
+ * answer is still the heap's or a proven one: an allowlist row or an object this library needs
+ * is missing, not wrong. So this is a problem for allowlist_problems() and one WARNING per
+ * backend, and nothing is refused.
+ */
+static void
+qs_check_sql_version(Oid ext)
+{
+	HeapTuple	tup = SearchSysCache1(EXTENSIONOID, ObjectIdGetDatum(ext));
+	bool		isnull = true;
+	char	   *have = NULL;
+
+	if (!HeapTupleIsValid(tup))
+		return;
+	have = TextDatumGetCString(SysCacheGetAttr(EXTENSIONOID, tup, Anum_pg_extension_extversion, &isnull));
+	ReleaseSysCache(tup);
+	if (isnull || strcmp(have, QS_SQL_VERSION) == 0)
+		return;
+	qs_problem("extension SQL is %s, this library is %s: run ALTER EXTENSION pg_quicksilver UPDATE "
+			   "(until then the constructs of the newer allowlist stay on the heap)", have, QS_SQL_VERSION);
+	if (!qs_version_warned)
+	{
+		qs_version_warned = true;
+		ereport(WARNING,
+				(errmsg("pg_quicksilver: the extension SQL is version %s but this library expects %s", have, QS_SQL_VERSION),
+				 errhint("Run ALTER EXTENSION pg_quicksilver UPDATE. Until then the constructs it adds stay on the heap.")));
+	}
+}
+
+/*
  * Make the registry and the allowlist current. Called only at entry points,
  * where nothing holds a pointer into the cache: an invalidation only clears
  * the flag, the memory is replaced here.
@@ -2822,26 +3153,35 @@ qs_reuse_mirror(QsMirror *m)
 static bool
 qs_registry_lockable(void)
 {
-	Oid			rels[4] = {qs_mirrors_relid, qs_allowlist_relid, qs_lakes_relid, qs_joins_relid};
+	Oid			rels[6] = {qs_mirrors_relid, qs_allowlist_relid, qs_lakes_relid, qs_joins_relid,
+						   qs_allowover_relid, qs_deleted_relid};
 	int			i;
 
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < 6; i++)
 		if (OidIsValid(rels[i]) && !ConditionalLockRelationOid(rels[i], AccessShareLock))
 			return false;
 	return true;
 }
 
 /*
- * Deletes the retired generations of the registry when nothing of this extension is on the
- * stack: no hook or SQL function (qs_in_ext), no load, no decision (qs_busy). Called at the entry
- * of a top-level planning and at the end of a transaction.
+ * Deletes the retired generations of the registry when no caller can hold a pointer into one: no
+ * planner call is on the stack (qs_pinned), no load, no decision (qs_busy). Called at the entry of
+ * every planning, and at the end of a transaction.
+ *
+ * Why this is enough, and why qs_in_ext is not the test: a pointer into a generation is only ever
+ * held by the planner (qs_planner_impl, the decision and the heap planning it calls), by a load, or
+ * by a decision; the executor, the utility and SQL-callable hooks look registry state up again by
+ * OID and copy what they keep (docs/40, "A crash in the registry load"). A DO block or a function
+ * that loops runs its statements one after another, so the planner is not on the stack between
+ * them, and the generations each change retires are freed by the next statement instead of by the
+ * end of the block.
  */
 static void
 qs_retire_sweep(void)
 {
 	ListCell   *lc;
 
-	if (qs_retired == NIL || qs_in_ext > 0 || qs_busy || qs_loading)
+	if (qs_retired == NIL || qs_pinned > 0 || qs_busy || qs_loading)
 		return;
 	foreach(lc, qs_retired)
 		MemoryContextDelete((MemoryContext) lfirst(lc));
@@ -2922,6 +3262,7 @@ qs_load_registry(void)
 	qs_registry_blocked = false;
 	qs_mirrors_relid = qs_allowlist_relid = qs_lakes_relid = InvalidOid;
 	qs_joins_relid = InvalidOid;
+	qs_allowover_relid = qs_deleted_relid = InvalidOid;
 	qs_join_rows = NIL;
 	qs_lakes = NIL;
 	keep_attached = qs_lakes_attached;
@@ -2971,9 +3312,12 @@ qs_load_registry(void)
 	if (!OidIsValid(qs_mirrors_relid) || !OidIsValid(qs_allowlist_relid))
 		return;
 	qs_installed = true;
+	qs_check_sql_version(ext);
 	qs_lakes_relid = qs_own_table(nsp, ext, "lakes");
 	/* optional: an extension without it simply has no join rewrites */
 	qs_joins_relid = qs_own_table(nsp, ext, "join_domains");
+	qs_allowover_relid = qs_own_table(nsp, ext, "allowlist_override");
+	qs_deleted_relid = qs_own_table(nsp, ext, "allowlist_deleted");
 	/*
 	 * Not waited for (qs_registry_lockable). A load that cannot have the tables leaves the registry
 	 * not installed and the cache invalid: the statement is the heap's, and the next one loads again.
@@ -4897,8 +5241,21 @@ qs_join_recheck(List *seen, uint64 *seen_gen)
 
 /* ---------------------------------------------------------------- freshness */
 
+/*
+ * Whether a "starting" mark is still a promise that a report is coming: it was set
+ * less than QS_STARTING_WINDOW_MS ago on this server's clock. A clock that went back
+ * is not a promise either.
+ */
+static bool
+qs_starting_now(const QsLsnEntry *e)
+{
+	TimestampTz now = GetCurrentTimestamp();
+
+	return e->starting && now >= e->at && !TimestampDifferenceExceeds(e->at, now, QS_STARTING_WINDOW_MS);
+}
+
 static XLogRecPtr
-qs_reported_lsn(Oid relid, bool *blocked, bool *unvouched)
+qs_reported_lsn(Oid relid, bool *blocked, bool *unvouched, bool *starting, XLogRecPtr *last)
 {
 	QsLsnKey	key;
 	QsLsnEntry *e;
@@ -4906,6 +5263,8 @@ qs_reported_lsn(Oid relid, bool *blocked, bool *unvouched)
 
 	*blocked = false;
 	*unvouched = false;
+	*starting = false;
+	*last = InvalidXLogRecPtr;
 	if (!qs_shared)
 		return lsn;
 	memset(&key, 0, sizeof(key));
@@ -4916,8 +5275,14 @@ qs_reported_lsn(Oid relid, bool *blocked, bool *unvouched)
 	if (e)
 	{
 		lsn = e->lsn;
-		/* 0/0 was reported: whoever writes the mirror on this node says not to read it */
-		*blocked = (lsn == InvalidXLogRecPtr);
+		*last = e->last;
+		/*
+		 * 0/0 was reported: whoever writes the mirror on this node says not to read
+		 * it. A starting mark that has run out is the same thing: nothing has
+		 * reported for it in the window, so it is not waited for.
+		 */
+		*starting = qs_starting_now(e);
+		*blocked = (lsn == InvalidXLogRecPtr) && !*starting;
 		/* made in another role or on another timeline: it vouches for nothing here */
 		*unvouched = !qs_report_vouches(e);
 	}
@@ -4933,8 +5298,19 @@ qs_current_lsn(void)
 	 * what has been replayed. On a primary every commit a snapshot can see has
 	 * its commit record inserted (an asynchronous commit need not be flushed),
 	 * so the insert position bounds it.
+	 *
+	 * On a standby it is the replay END (GetCurrentReplayRecPtr), not the last
+	 * record whose redo returned (GetXLogReplayRecPtr). A commit becomes visible
+	 * to snapshots inside its own redo (the transaction is expired from the
+	 * known-xids before the rest of the redo: invalidations, locks, and the
+	 * unlinking of dropped relation files). So while that redo runs, a heap
+	 * snapshot can see the commit while GetXLogReplayRecPtr is still below the
+	 * commit's end. A mirror routed at the lower position would then lack a
+	 * commit the heap already showed, which is an older answer. The mirror only
+	 * holds a commit once replay has passed its end (replaygate.go), so at the
+	 * replay end the statement waits for the mirror rather than reading past it.
 	 */
-	return RecoveryInProgress() ? GetXLogReplayRecPtr(NULL) : GetXLogInsertRecPtr();
+	return RecoveryInProgress() ? GetCurrentReplayRecPtr(NULL) : GetXLogInsertRecPtr();
 }
 
 /*
@@ -4945,12 +5321,14 @@ qs_current_lsn(void)
  * once inside the freshness check).
  */
 static XLogRecPtr
-qs_applied_at(QsMirror *m, QsApplied *st)
+qs_applied_at(QsMirror *m, QsApplied *st, XLogRecPtr *last)
 {
 	bool		blocked;
 	bool		unvouched;
+	bool		starting;
 	XLogRecPtr	r;
 
+	*last = InvalidXLogRecPtr;
 	if (qs_xact_pinned)
 	{
 		int			i;
@@ -4965,12 +5343,13 @@ qs_applied_at(QsMirror *m, QsApplied *st)
 			if (qs_pins[i].heap == m->heap)
 			{
 				*st = qs_pins[i].lsn == InvalidXLogRecPtr ? QS_APPLIED_UNPINNED : QS_APPLIED_OK;
+				*last = qs_pins[i].last;
 				return qs_pins[i].lsn;
 			}
 		*st = QS_APPLIED_UNPINNED;	/* registered after this transaction's snapshot was fixed */
 		return InvalidXLogRecPtr;
 	}
-	r = qs_reported_lsn(m->heap, &blocked, &unvouched);
+	r = qs_reported_lsn(m->heap, &blocked, &unvouched, &starting, last);
 
 	/*
 	 * A report made in another role or timeline is not this node's answer, and
@@ -4995,12 +5374,30 @@ qs_applied_at(QsMirror *m, QsApplied *st)
 		*st = QS_APPLIED_BLOCKED;
 		return InvalidXLogRecPtr;
 	}
+	/*
+	 * A sidecar that has just started: no LSN yet, and one is coming. It is not a
+	 * reason to read anything (the registry's column does not overrule it either),
+	 * only to wait for the report (qs_gate).
+	 */
+	if (starting)
+	{
+		*st = QS_APPLIED_STARTING;
+		return InvalidXLogRecPtr;
+	}
 	if (!RecoveryInProgress())
 	{
 		*st = r == InvalidXLogRecPtr ? QS_APPLIED_NONE : QS_APPLIED_OK;
 		return r;
 	}
-	r = Max(r, m->table_lsn);
+	/*
+	 * The registry's durable copy can be ahead of the report. What it vouches for is
+	 * not the report's last change, so the report's bound does not stand for it.
+	 */
+	if (m->table_lsn > r)
+	{
+		r = m->table_lsn;
+		*last = InvalidXLogRecPtr;
+	}
 	*st = r == InvalidXLogRecPtr ? QS_APPLIED_NONE : QS_APPLIED_OK;
 	return r;
 }
@@ -5032,7 +5429,7 @@ qs_stale_reason(char *why, size_t whylen, QsApplied st)
  * whatever the bound says), so the bound below only ever sees a vouched LSN.
  */
 static bool
-qs_fresh_at(QsMirror *m, XLogRecPtr applied, QsApplied st, XLogRecPtr now, char *why, size_t whylen)
+qs_fresh_at(QsMirror *m, XLogRecPtr applied, XLogRecPtr last, QsApplied st, XLogRecPtr now, char *why, size_t whylen)
 {
 	int64		bound = m->max_lag >= 0 ? m->max_lag : (int64) qs_max_lag_kb * 1024;
 
@@ -5050,6 +5447,10 @@ qs_fresh_at(QsMirror *m, XLogRecPtr applied, QsApplied st, XLogRecPtr now, char 
 				break;
 			case QS_APPLIED_UNPINNED:
 				snprintf(why, whylen, "%s: nothing was reported for it when this transaction's lake snapshot was fixed",
+						 m->heapname);
+				break;
+			case QS_APPLIED_STARTING:
+				snprintf(why, whylen, "%s: its sidecar on this node is starting and has not reported yet",
 						 m->heapname);
 				break;
 			default:
@@ -5071,10 +5472,21 @@ qs_fresh_at(QsMirror *m, XLogRecPtr applied, QsApplied st, XLogRecPtr now, char 
 	 * `now` is the insert position, and a report vouched for it (the regression
 	 * harness, validate/real/primary_report.sh) is not a claim about replay.
 	 */
-	if (RecoveryInProgress() && applied > now)
+	/*
+	 * Past this statement's position the mirror holds commits the statement cannot see,
+	 * unless none of them changes this table: the report says where the table's last
+	 * change is (`last`), and a mirror whose last change for the table is at or before
+	 * the position holds exactly the table as the statement sees it. A report without
+	 * `last` vouches for exactly `applied` (the rule before the third argument existed).
+	 */
+	if (RecoveryInProgress() && applied > now && (last == InvalidXLogRecPtr || last > now))
 	{
-		snprintf(why, whylen, "%s: mirror is at %X/%X, past what this node has replayed (%X/%X): this statement reads the heap",
-				 m->heapname, LSN_FORMAT_ARGS(applied), LSN_FORMAT_ARGS(now));
+		if (last == InvalidXLogRecPtr)
+			snprintf(why, whylen, "%s: mirror is at %X/%X, past what this node has replayed (%X/%X): this statement reads the heap",
+					 m->heapname, LSN_FORMAT_ARGS(applied), LSN_FORMAT_ARGS(now));
+		else
+			snprintf(why, whylen, "%s: mirror is at %X/%X, and its last change to the table is at %X/%X, past what this node has replayed (%X/%X): this statement reads the heap",
+					 m->heapname, LSN_FORMAT_ARGS(applied), LSN_FORMAT_ARGS(last), LSN_FORMAT_ARGS(now));
 		return false;
 	}
 	if (qs_min_applied_lsn != InvalidXLogRecPtr && applied < qs_min_applied_lsn)
@@ -5121,6 +5533,7 @@ qs_pin(void)
 	while ((m = hash_seq_search(&seq)) != NULL)
 	{
 		QsApplied	st;
+		XLogRecPtr	last;
 
 		if (n >= qs_pins_cap)
 		{
@@ -5128,7 +5541,8 @@ qs_pin(void)
 			break;
 		}
 		qs_pins[n].heap = m->heap;
-		qs_pins[n].lsn = qs_applied_at(m, &st);	/* live: not pinned yet */
+		qs_pins[n].lsn = qs_applied_at(m, &st, &last);	/* live: not pinned yet */
+		qs_pins[n].last = last;
 		n++;
 	}
 	qs_npins = n;
@@ -5305,9 +5719,10 @@ qs_gate(List *heaps, XLogRecPtr now, bool reload, bool may_wait, double cost, ch
 			else
 			{
 				QsApplied	st;
-				XLogRecPtr	applied = qs_applied_at(m, &st);
+				XLogRecPtr	last;
+				XLogRecPtr	applied = qs_applied_at(m, &st, &last);
 
-				if (!qs_fresh_at(m, applied, st, now, why, whylen))
+				if (!qs_fresh_at(m, applied, last, st, now, why, whylen))
 				{
 					state = qs_stale_reason(why, whylen, st);
 					/*
@@ -5317,7 +5732,8 @@ qs_gate(List *heaps, XLogRecPtr now, bool reload, bool may_wait, double cost, ch
 					 * waiting cannot help (the heap answers). Nor does a node
 					 * that is not a standby catch up: nothing feeds it.
 					 */
-					if (applied == InvalidXLogRecPtr || applied > now || !RecoveryInProgress())
+					if ((applied == InvalidXLogRecPtr && st != QS_APPLIED_STARTING) ||
+						applied > now || !RecoveryInProgress())
 						can_wait = false;
 				}
 			}
@@ -5905,7 +6321,10 @@ typedef struct QsScanState
 	char	   *mirror_plan_text;
 	List	   *join_seen;		/* QsJoinSeen: the columns this scan compares, checked when it began */
 	uint64		join_gen;		/* qs_shared->join_gen when join_seen was last verified */
+	List	   *fold_params;	/* the unfolded expressions of the mirror's parameters (qs_fold_bind) */
+	ParamListInfo fold_pl;		/* their values, as this transaction sees them; NULL if there are none */
 } QsScanState;
+static bool qs_fold_bind(QsScanState *st, EState *estate, char *why, size_t whylen);
 
 static bool
 qs_is_duckdb_scan(Plan *plan)
@@ -6095,6 +6514,8 @@ qs_combine(PlannedStmt *heap, PlannedStmt *mirror, uint64 queryid, const char *r
 	heap->relationOids = list_concat_unique_oid(heap->relationOids, mirror_relids);
 	heap->relationOids = list_append_unique_oid(heap->relationOids, qs_mirrors_relid);
 	heap->relationOids = list_append_unique_oid(heap->relationOids, qs_allowlist_relid);
+	heap->relationOids = qs_append_valid(heap->relationOids, qs_allowover_relid);
+	heap->relationOids = qs_append_valid(heap->relationOids, qs_deleted_relid);
 	/*
 	 * No range table entry is added for a mirror relation: the plan cache locks every range table entry
 	 * that names a relation before it reuses a plan, and a lock it waits for while the heap is held is one
@@ -6127,6 +6548,8 @@ qs_combine(PlannedStmt *heap, PlannedStmt *mirror, uint64 queryid, const char *r
 	/* ninth and tenth: the TimeZone and the transaction a folded time value was made in ("" if none; qs_fold_check) */
 	cs->custom_private = lappend(cs->custom_private, makeString(qs_fold_zone_now ? pstrdup(qs_fold_zone_now) : pstrdup("")));
 	cs->custom_private = lappend(cs->custom_private, makeString(qs_fold_xact_now ? pstrdup(qs_fold_xact_now) : pstrdup("")));
+	/* eleventh: the unfolded expressions the mirror's parameters are evaluated from (qs_fold_bind) */
+	cs->custom_private = lappend(cs->custom_private, copyObject(qs_fold_used_now));
 	cs->methods = &qs_scan_methods;
 
 	heap->planTree = (Plan *) cs;
@@ -6417,6 +6840,7 @@ qs_mirror_start(QsScanState *st, EState *estate)
 {
 	MemoryContext old = CurrentMemoryContext;
 	QsCall		call;
+	ParamListInfo saved_params;
 	instr_time	t0,
 				t1;
 
@@ -6425,6 +6849,14 @@ qs_mirror_start(QsScanState *st, EState *estate)
 	qs_duck_used = true;
 	qs_duck_explicit();
 	qs_call_begin(st, &call);
+	/*
+	 * pg_duckdb's scan takes its parameters from the list in force when it begins (its ExecInitNode):
+	 * the mirror's parameters, the folded times, are offered for that one node. The heap's node is
+	 * initialised before this, with the statement's own list, and is not touched.
+	 */
+	saved_params = estate->es_param_list_info;
+	if (st->fold_pl != NULL)
+		estate->es_param_list_info = st->fold_pl;
 	PG_TRY();
 	{
 		st->mirror_ps = ExecInitNode(st->mirror_plan, estate, st->eflags);
@@ -6434,6 +6866,7 @@ qs_mirror_start(QsScanState *st, EState *estate)
 	{
 		ErrorData  *ed;
 
+		estate->es_param_list_info = saved_params;
 		qs_call_end(&call);
 		MemoryContextSwitchTo(old);
 		ed = CopyErrorData();
@@ -6446,6 +6879,7 @@ qs_mirror_start(QsScanState *st, EState *estate)
 		return false;
 	}
 	PG_END_TRY();
+	estate->es_param_list_info = saved_params;
 	qs_call_end(&call);
 	qs_duck_count();
 	INSTR_TIME_SET_CURRENT(t1);
@@ -6580,6 +7014,8 @@ qs_begin_scan(CustomScanState *node, EState *estate, int eflags)
 	st->queryid = strtou64(strVal(lfourth(cs->custom_private)), NULL, 10);
 	st->fold_zone = list_length(cs->custom_private) > 8 ? strVal(list_nth(cs->custom_private, 8)) : "";
 	st->fold_xact = list_length(cs->custom_private) > 9 ? strVal(list_nth(cs->custom_private, 9)) : "";
+	st->fold_params = list_length(cs->custom_private) > 10 ? (List *) list_nth(cs->custom_private, 10) : NIL;
+	st->fold_pl = NULL;
 	st->side = 0;
 
 	/* the heap side is initialised first: it is the one that must always work */
@@ -6623,7 +7059,20 @@ qs_begin_scan(CustomScanState *node, EState *estate, int eflags)
 			 * not been touched in this transaction, and from what was pinned
 			 * if it has.
 			 */
-			bool		gated = qs_gated_plan == (void *) cs && qs_gated_lxid == MyProc->vxid.lxid;
+			/*
+			 * Skipped only for the plan the gate was decided for, by the same client
+			 * statement of the same transaction. The position it was checked against
+			 * was read when that statement was planned, and an answer as of any
+			 * instant inside a statement is a correct one, so the replay moving in
+			 * between does not matter. The statement's start time is part of the
+			 * test so that a plan decided by a statement that then failed (caught by
+			 * a savepoint) cannot lend its check to a later statement whose plan
+			 * happens to sit at the same address. What is left: two plans at one
+			 * address inside one client statement (a function that catches an error
+			 * between planning and starting a routed statement, then plans another).
+			 */
+			bool		gated = qs_gated_plan == (void *) cs && qs_gated_lxid == MyProc->vxid.lxid &&
+				qs_gated_stmt == GetCurrentStatementStartTimestamp();
 
 			qs_gated_plan = NULL;
 			if (!gated)
@@ -6732,6 +7181,26 @@ qs_begin_scan(CustomScanState *node, EState *estate, int eflags)
 						 errmsg("a plan made with quicksilver.allow_unsafe cannot be answered from the heap"),
 						 errdetail("%s", zwhy)));
 			qs_to_heap(st, QR_TIMEZONE, zwhy);
+			return;
+		}
+	}
+	if (st->fold_params != NIL)
+	{
+		char		fwhy[QS_DETAIL_LEN];
+
+		/*
+		 * The values of the folded times, as this transaction and this TimeZone give them (the mirror's
+		 * parameters). The zone proofs above have been checked for the statement; the time values need
+		 * no proof of their own, since PostgreSQL computes them again.
+		 */
+		if (!qs_fold_bind(st, estate, fwhy, sizeof(fwhy)))
+		{
+			if (!st->can_fallback)
+				ereport(ERROR,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("a plan made with quicksilver.allow_unsafe cannot be answered from the heap"),
+						 errdetail("%s", fwhy)));
+			qs_to_heap(st, QR_FOLDED_TIME, fwhy);
 			return;
 		}
 	}
@@ -7283,6 +7752,75 @@ qs_fold_type_ok(Oid typid)
 	return typid == DATEOID || typid == TIMESTAMPOID || typid == TIMESTAMPTZOID;
 }
 
+/*
+ * A stable fold is marked by its constant's location (the parser never gives a location below -1):
+ * QS_FOLD_MARK(i) is the i-th entry of qs_fold_list, the unfolded expression it was made from.
+ */
+#define QS_FOLD_MARK(i)		(-1000 - (i))
+#define QS_FOLD_MARKED(c)	(((Const *) (c))->location <= -1000)
+#define QS_FOLD_INDEX(c)	(-1000 - ((Const *) (c))->location)
+
+
+/* a folded value that is a parameter: not NULL, and finite (DuckDB gets it as a value of its type) */
+static bool
+qs_fold_param_ok(Const *c)
+{
+	if (c == NULL || c->constisnull)
+		return false;
+	if (c->consttype == DATEOID)
+		return !DATE_NOT_FINITE(DatumGetDateADT(c->constvalue));
+	if (c->consttype == TIMESTAMPOID || c->consttype == TIMESTAMPTZOID)
+		return !TIMESTAMP_NOT_FINITE(DatumGetTimestamp(c->constvalue));
+	return false;
+}
+
+static bool
+qs_has_marked(List *args)
+{
+	ListCell   *lc;
+
+	foreach(lc, args)
+		if (IsA(lfirst(lc), Const) && QS_FOLD_MARKED(lfirst(lc)))
+			return true;
+	return false;
+}
+
+/*
+ * The walk has been made on the folded tree; the mirror statement is the same tree with each marked
+ * constant written as a parameter, numbered in the order it appears. Returns the copy; the unfolded
+ * expressions it needs are in qs_fold_used.
+ */
+typedef struct QsFoldParamCtx
+{
+	List	   *used;			/* the unfolded expressions, one per parameter */
+} QsFoldParamCtx;
+
+static Node *
+qs_fold_param_mutator(Node *node, void *context)
+{
+	QsFoldParamCtx *c = (QsFoldParamCtx *) context;
+
+	if (node == NULL)
+		return NULL;
+	if (IsA(node, Const) && QS_FOLD_MARKED(node))
+	{
+		Const	   *k = (Const *) node;
+		Param	   *p = makeNode(Param);
+
+		c->used = lappend(c->used, copyObject(list_nth(qs_fold_list, QS_FOLD_INDEX(node))));
+		p->paramkind = PARAM_EXTERN;
+		p->paramid = list_length(c->used);
+		p->paramtype = k->consttype;
+		p->paramtypmod = k->consttypmod;
+		p->paramcollid = k->constcollid;
+		p->location = -1;
+		return (Node *) p;
+	}
+	if (IsA(node, Query))
+		return (Node *) query_tree_mutator((Query *) node, qs_fold_param_mutator, context, 0);
+	return expression_tree_mutator(node, qs_fold_param_mutator, context);
+}
+
 static Node *
 qs_fold_mutator(Node *node, void *context)
 {
@@ -7348,6 +7886,11 @@ qs_fold_mutator(Node *node, void *context)
 	else if (!IsA(out, SQLValueFunction))
 		return out;
 
+	/* an immutable function over a stable value is as stable as its argument */
+	if (IsA(out, OpExpr) ? qs_has_marked(((OpExpr *) out)->args) : qs_has_marked(IsA(out, FuncExpr) ?
+																	   ((FuncExpr *) out)->args : NIL))
+		flags |= QS_FOLD_CLOCK | QS_FOLD_ZONE;
+
 	PG_TRY();
 	{
 		Expr	   *e = evaluate_expr((Expr *) out, exprType(out), exprTypmod(out), exprCollation(out));
@@ -7370,6 +7913,21 @@ qs_fold_mutator(Node *node, void *context)
 
 	if (failed || folded == NULL)
 		return out;
+	/*
+	 * A stable value (the clock, the TimeZone) is not written into the mirror
+	 * statement: the mirror gets a parameter, and its value is evaluated again
+	 * when the plan starts (qs_fold_bind), in the transaction that runs it. The
+	 * constant keeps a marker in its location (QS_FOLD_MARK) that
+	 * qs_fold_param_mutator finds. The walk sees the constant, as it always did.
+	 * A value that is NULL or not finite stays a constant, with the guard
+	 * (qs_fold_check).
+	 */
+	if ((flags & (QS_FOLD_CLOCK | QS_FOLD_ZONE)) && qs_fold_param_ok((Const *) folded))
+	{
+		qs_fold_list = lappend(qs_fold_list, copyObject(node));
+		((Const *) folded)->location = QS_FOLD_MARK(list_length(qs_fold_list) - 1);
+		return (Node *) folded;
+	}
 	qs_fold_seen |= flags;
 	return (Node *) folded;
 }
@@ -7382,7 +7940,62 @@ static Query *
 qs_fold_query(Query *q)
 {
 	qs_fold_seen = 0;
+	qs_fold_list = NIL;
 	return (Query *) qs_fold_mutator((Node *) q, NULL);
+}
+
+/*
+ * The values of the mirror's parameters, when the plan starts: each unfolded expression is evaluated
+ * again, in this transaction and in this session's TimeZone, as PostgreSQL would evaluate it (the
+ * plan was made from the same expression, so its types and constructs are the ones the walk proved).
+ * Built in the query's context; the mirror's pg_duckdb scan keeps the list until the query ends.
+ */
+static bool
+qs_fold_bind(QsScanState *st, EState *estate, char *why, size_t whylen)
+{
+	MemoryContext old = MemoryContextSwitchTo(estate->es_query_cxt);
+	ParamListInfo pl = makeParamList(list_length(st->fold_params));
+	ListCell   *lc;
+	int			i = 0;
+	volatile bool ok = true;
+
+	PG_TRY();
+	{
+		foreach(lc, st->fold_params)
+		{
+			Expr	   *orig = (Expr *) lfirst(lc);
+			Expr	   *e = evaluate_expr(orig, exprType((Node *) orig), exprTypmod((Node *) orig),
+										  exprCollation((Node *) orig));
+			Const	   *c;
+			ParamExternData *prm = &pl->params[i];
+
+			if (e == NULL || !IsA(e, Const))
+				ereport(ERROR, (errmsg("a time value could not be evaluated")));
+			c = (Const *) e;
+			prm->value = c->constvalue;
+			prm->isnull = c->constisnull;
+			prm->pflags = PARAM_FLAG_CONST;
+			prm->ptype = c->consttype;
+			i++;
+		}
+		MemoryContextSwitchTo(old);
+	}
+	PG_CATCH();
+	{
+		ErrorData  *ed;
+
+		MemoryContextSwitchTo(old);
+		ed = CopyErrorData();
+		if (qs_must_rethrow(ed->sqlerrcode))
+			qs_rethrow(ed);
+		FlushErrorState();
+		snprintf(why, whylen, "a time value folded at plan time could not be evaluated: %s", ed->message);
+		ok = false;
+	}
+	PG_END_TRY();
+	if (ok)
+		st->fold_pl = pl;
+	return ok;
 }
 
 /* what the decision folded, as the plan must be checked against it when it runs (qs_fold_check) */
@@ -7596,9 +8209,10 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 		{
 			QsMirror   *wm = (QsMirror *) lfirst(lc);
 			QsApplied	st;
-			XLogRecPtr	applied = qs_applied_at(wm, &st);
+			XLogRecPtr	last;
+			XLogRecPtr	applied = qs_applied_at(wm, &st, &last);
 
-			if (!qs_fresh_at(wm, applied, st, now, detail, sizeof(detail)))
+			if (!qs_fresh_at(wm, applied, last, st, now, detail, sizeof(detail)))
 				QS_HEAP(qs_stale_reason(detail, sizeof(detail), st), detail, NIL);
 		}
 	}
@@ -7652,7 +8266,17 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 		{
 			qs_registry_moved = true;
 			if (!qs_decide_again)
+			{
+				/*
+				 * The caller comes straight back, and the decision it makes builds mirror
+				 * relations, which qs_build_mirror refuses while DuckDB works in this
+				 * transaction (the attach just ran). The attach is ended here, so the
+				 * retry can wait for and build what it needs; the lakes stay attached.
+				 */
+				if (qs_duck_used)
+					(void) qs_duck_end(false);
 				return NULL;	/* not a decision yet: the caller comes straight back */
+			}
 			QS_HEAP(QR_REGISTRY_CHANGED, NULL, NIL);
 		}
 	}
@@ -7737,6 +8361,19 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 	}
 	/* the arithmetic the mirror computes exactly (qs_widen_mutator): the statement is routed as rewritten */
 	mq = (Query *) qs_widen_mutator((Node *) mq, NULL);
+	/*
+	 * The stable folds (the clock, the TimeZone) become parameters of the mirror statement, after the
+	 * walk and the rewrites above have seen them as constants (qs_fold_param_mutator).
+	 */
+	qs_fold_used_now = NIL;
+	if (qs_fold_list != NIL)
+	{
+		QsFoldParamCtx pctx;
+
+		pctx.used = NIL;
+		mq = (Query *) qs_fold_param_mutator((Node *) mq, &pctx);
+		qs_fold_used_now = pctx.used;
+	}
 	qs_relids_walker((Node *) mq, &mirror_relids);
 	/*
 	 * The views are dependencies of the plan too: the walk above does not see them any more
@@ -7850,6 +8487,7 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 	}
 	qs_gated_plan = (void *) result->planTree;
 	qs_gated_lxid = MyProc->vxid.lxid;
+	qs_gated_stmt = GetCurrentStatementStartTimestamp();
 	return result;
 #undef QS_HEAP
 }
@@ -7874,7 +8512,7 @@ qs_planner_impl(Query *parse, const char *query_string, int cursorOptions, Param
  * The planner hook. While the registry is being loaded nothing of this extension runs (a nested
  * load would reset what the outer one builds): the statement is planned as if the extension were
  * not installed. Otherwise the planning is "in" the extension, and retired registries are deleted
- * first if nothing else of it is on the stack.
+ * first if no planner call is on the stack (qs_retire_sweep).
  */
 static PlannedStmt *
 qs_planner(Query *parse, const char *query_string, int cursorOptions, ParamListInfo boundParams)
@@ -7890,12 +8528,14 @@ qs_planner(Query *parse, const char *query_string, int cursorOptions, ParamListI
 	qs_retire_sweep();
 	qs_recycle_point(parse->commandType);
 	qs_in_ext++;
+	qs_pinned++;
 	PG_TRY();
 	{
 		result = qs_planner_impl(parse, query_string, cursorOptions, boundParams);
 	}
 	PG_FINALLY();
 	{
+		qs_pinned--;
 		qs_in_ext--;
 	}
 	PG_END_TRY();
@@ -7970,6 +8610,8 @@ qs_planner_impl(Query *parse, const char *query_string, int cursorOptions, Param
 		if (orig != NULL)
 		{
 			heap->relationOids = list_append_unique_oid(heap->relationOids, qs_allowlist_relid);
+			heap->relationOids = qs_append_valid(heap->relationOids, qs_allowover_relid);
+			heap->relationOids = qs_append_valid(heap->relationOids, qs_deleted_relid);
 			heap->relationOids = list_concat_unique_oid(heap->relationOids, deps);
 		}
 	}
@@ -8242,7 +8884,7 @@ qs_lsn_sweep_databases(void)
 	return any;
 }
 
-static Datum qs_report_applied_lsn_impl(PG_FUNCTION_ARGS);
+static Datum qs_report_impl(PG_FUNCTION_ARGS, bool starting);
 
 Datum
 qs_report_applied_lsn(PG_FUNCTION_ARGS)
@@ -8252,7 +8894,56 @@ qs_report_applied_lsn(PG_FUNCTION_ARGS)
 	qs_in_ext++;
 	PG_TRY();
 	{
-		result = qs_report_applied_lsn_impl(fcinfo);
+		result = qs_report_impl(fcinfo, false);
+	}
+	PG_FINALLY();
+	{
+		qs_in_ext--;
+	}
+	PG_END_TRY();
+	return result;
+}
+
+/*
+ * quicksilver.report_applied_lsn(heap, lsn, last_change): as above, and the mirror is the
+ * table as of lsn with no change to it in (last_change, lsn]. The sidecar sends the
+ * two in one call so that a statement never reads one of them from a newer report
+ * than the other.
+ */
+Datum
+qs_report_applied_lsn_last(PG_FUNCTION_ARGS)
+{
+	Datum		result = (Datum) 0;
+
+	qs_in_ext++;
+	PG_TRY();
+	{
+		result = qs_report_impl(fcinfo, false);
+	}
+	PG_FINALLY();
+	{
+		qs_in_ext--;
+	}
+	PG_END_TRY();
+	return result;
+}
+
+/*
+ * quicksilver.report_starting(heap): this node's sidecar has started and will report
+ * for the table, but has not yet (docs/40, "Starting"). The entry has no LSN, so nothing
+ * is read; a statement may wait for the report, for QS_STARTING_WINDOW_MS. Only the
+ * sidecar writes it, at its start and at the start of each attempt (go/cmd/qs-mirror,
+ * blank.go), and the reporter never refreshes it.
+ */
+Datum
+qs_report_starting(PG_FUNCTION_ARGS)
+{
+	Datum		result = (Datum) 0;
+
+	qs_in_ext++;
+	PG_TRY();
+	{
+		result = qs_report_impl(fcinfo, true);
 	}
 	PG_FINALLY();
 	{
@@ -8263,10 +8954,11 @@ qs_report_applied_lsn(PG_FUNCTION_ARGS)
 }
 
 static Datum
-qs_report_applied_lsn_impl(PG_FUNCTION_ARGS)
+qs_report_impl(PG_FUNCTION_ARGS, bool starting)
 {
 	Oid			relid = PG_GETARG_OID(0);
-	XLogRecPtr	lsn = PG_GETARG_LSN(1);
+	XLogRecPtr	lsn = starting ? InvalidXLogRecPtr : PG_GETARG_LSN(1);
+	XLogRecPtr	last = (!starting && PG_NARGS() >= 3) ? PG_GETARG_LSN(2) : InvalidXLogRecPtr;
 	QsLsnKey	key;
 	QsLsnEntry *e;
 	bool		found;
@@ -8302,6 +8994,8 @@ qs_report_applied_lsn_impl(PG_FUNCTION_ARGS)
 	if (e)
 	{
 		e->lsn = lsn;			/* the reporter knows; it may go backwards after a rebuild */
+		e->last = last;
+		e->starting = starting;
 		e->at = GetCurrentTimestamp();
 		e->in_recovery = RecoveryInProgress();
 		e->tli = qs_node_tli();
@@ -8317,6 +9011,8 @@ qs_report_applied_lsn_impl(PG_FUNCTION_ARGS)
 		if (e)
 		{
 			e->lsn = lsn;
+			e->last = last;
+			e->starting = starting;
 			e->at = GetCurrentTimestamp();
 			e->in_recovery = RecoveryInProgress();
 			e->tli = qs_node_tli();
@@ -8416,9 +9112,10 @@ qs_mirror_status_impl(PG_FUNCTION_ARGS)
 		Datum		values[9];
 		bool		nulls[9] = {0};
 		QsApplied	st;
-		XLogRecPtr	applied = qs_applied_at(m, &st);	/* the one read: applied and fresh agree */
+		XLogRecPtr	last;
+		XLogRecPtr	applied = qs_applied_at(m, &st, &last);	/* the one read: applied and fresh agree */
 		char		why[QS_DETAIL_LEN] = "";
-		bool		fresh = qs_fresh_at(m, applied, st, now, why, sizeof(why));
+		bool		fresh = qs_fresh_at(m, applied, last, st, now, why, sizeof(why));
 		StringInfoData cols;
 		int			i;
 

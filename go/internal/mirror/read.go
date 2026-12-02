@@ -196,7 +196,7 @@ func (t *Table) Reload() error {
 	}
 	t.State = st
 	if w, err := ReadWatermark(filepath.Dir(t.Dir)); err == nil {
-		t.State.AppliedLSN = effectiveLSN(t.Qualified, st.AppliedLSN, w)
+		t.State.AppliedLSN, t.State.Timeline = effectiveApplied(t.Qualified, st.AppliedLSN, st.Timeline, w)
 	}
 	t.index.close()
 	t.index, t.patch, t.partialCols = nil, nil, nil

@@ -205,7 +205,23 @@ ROUTED = [
 ]
 
 
+ROUTABLE_WAIT = float(os.environ.get("CP_ROUTABLE_WAIT", 30))
+
+
+def mirror_state(s):
+    return s.execute("SELECT heap, applied_lsn, fresh, left(reason, 160) FROM quicksilver.mirror_status() "
+                     "WHERE heap IN ('public.cp_links'::regclass, 'public.cp_lineitem'::regclass)").fetchall()
+
+
 def routed_equals_heap():
+    """Each statement is routed once the sidecar has reported the writers' last commit.
+
+    The writers stop, and the sidecar is still reporting the last few records. Until it has, a statement
+    is answered by the heap (quicksilver.max_lag = 0, the default): correct, but not what this check is
+    for. So each routed statement is polled (CP_ROUTABLE_WAIT seconds at most) until its decision is a
+    mirror, and the time it took is printed. A statement that never becomes routable fails; the mirror
+    state is printed at the first refusal, and again at the end of the wait if it failed.
+    """
     s = conn(SPORT)
     s.execute("SET quicksilver.min_rows = 1000")
     s.execute("SET quicksilver.min_cost = 5")
@@ -214,15 +230,29 @@ def routed_equals_heap():
     for q in ROUTED:
         s.execute("SET quicksilver.route = 'heap'")
         heap = s.execute(q).fetchall()
-        s.execute("SET quicksilver.route = 'auto'")
-        got = s.execute(q).fetchall()
-        decision = s.execute("SELECT side, reason FROM quicksilver.last_decision()").fetchone()
-        side, reason = decision if decision else ("none", "no decision")
+        t0 = time.time()
+        first = None
+        while True:
+            s.execute("SET quicksilver.route = 'auto'")
+            got = s.execute(q).fetchall()
+            decision = s.execute("SELECT side, reason FROM quicksilver.last_decision()").fetchone()
+            side, reason = decision if decision else ("none", "no decision")
+            if side == "mirror" or time.time() - t0 > ROUTABLE_WAIT:
+                break
+            if first is None:
+                first = (reason, mirror_state(s))
+            time.sleep(0.1)
         same = heap == got
-        print(f"{'ok  ' if same and side == 'mirror' else 'FAIL'} side={side:<6} {reason:<12} {q[:70]}")
+        print(f"{'ok  ' if same and side == 'mirror' else 'FAIL'} side={side:<6} waited={time.time() - t0:5.2f}s {q[:70]}")
+        if first is not None:
+            print(f"       first refusal: {first[0][:200]}")
+            for row in first[1]:
+                print(f"       at refusal  {row}")
         if not same or side != "mirror":
             ok = False
             print(f"       heap  {heap[:3]}\n       auto  {got[:3]}")
+            for row in mirror_state(s):
+                print(f"       after wait  {row}")
     s.close()
     return ok
 
