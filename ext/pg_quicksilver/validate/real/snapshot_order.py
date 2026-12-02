@@ -23,6 +23,10 @@ Parts (each prints ok or FAIL; exit status 1 on any FAIL):
   prep    EXECUTE #1 inside a transaction block plans the statement (R read); a commit is made and
           replayed; a heap statement sees it; EXECUTE #2 runs the same plan in the same
           transaction. #2 must not be older than the heap statement.
+  pin     EXECUTE #1 pins the mirrors in a READ COMMITTED transaction, with replay paused and the
+          sidecar stopped at random; a commit; replay resumed; a heap statement sees the commit;
+          EXECUTE #2 of the same plan in the same transaction must equal that heap statement.
+          ROUNDS rounds (PIN_SEED fixes the random choices).
   kept    A cached plan made by EXECUTE #1 (autocommit); a commit, mirror caught up; EXECUTE #2 in
           a new transaction. #2 passes the freshness check at its own start and must equal the
           heap answer taken just before it.
@@ -42,9 +46,10 @@ deterministic parts, default 40).
 Usage: snapshot_order.py [part ...]   (default: all parts; the guard is `prep kept cursor func`,
 about two minutes; the three live parts take SECONDS each)
 """
-import os, sys, time, threading
+import os, random, signal, sys, time, threading
 import psycopg
 
+BASE = os.environ.get("BASE", "/var/lib/postgresql/qsint")
 PPORT = int(os.environ.get("PPORT", 5580))
 SPORT = int(os.environ.get("SPORT", 5581))
 SECONDS = int(os.environ.get("SECONDS", 200))
@@ -280,6 +285,136 @@ def part_prep():
     say(bad == 0, f"prep: EXECUTE #2 in the same transaction is never older than a heap statement that completed before it ({bad} of {ROUNDS} older; #1 routed {routed1}, #2 routed {routed2})")
 
 
+# ---------------------------------------------------------------- pin
+
+def sidecar_pid():
+    try:
+        return int(open(os.path.join(BASE, "mirror.pid")).read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def part_pin():
+    """A pinned transaction must not step backwards (docs/40, "Defects closed", "Starting").
+
+    In one READ COMMITTED transaction: EXECUTE #1 of a routed prepared statement pins every mirror's
+    applied LSN (qs_pin). Then a commit on the primary, a heap statement that sees it, and EXECUTE #2
+    of the same plan. #2 must never be older than the heap statement, whatever the pin recorded.
+    Varied per round: replay paused across #1 (so the pin is taken with the commit not yet replayed,
+    and the lake is behind it), the sidecar stopped (SIGSTOP) for a random time around the commit,
+    and when replay resumes. The sidecar is always continued, and replay always resumed, at the end of
+    a round.
+    """
+    p = primary()
+    s_admin = standby()
+    rnd = random.Random(int(os.environ.get("PIN_SEED", "20261202")))
+    bad = newer = routed1 = routed2 = paused = stopped = 0
+    for _ in range(ROUNDS):
+        s = standby()
+        assert settle(p, s), "mirror never caught up before a round"
+        pid = sidecar_pid()
+        do_pause = rnd.random() < 0.5
+        do_stop = pid is not None and rnd.random() < 0.5
+        c = standby()
+        try:
+            c.execute("SET quicksilver.route = 'auto'")
+            c.execute("BEGIN")
+            c.execute("PREPARE pin_p AS SELECT sum(amount) FROM public.orders")
+            c.execute("SELECT quicksilver.forget_last()")
+            if do_pause:
+                s_admin.execute("SELECT pg_wal_replay_pause()")
+                paused += 1
+            c.execute("EXECUTE pin_p").fetchone()                              # #1: pins the mirrors
+            routed1 += decision(c)[0] == "mirror"
+            if do_stop:
+                os.kill(pid, signal.SIGSTOP)
+                stopped += 1
+            lsn = commit_bump(p)
+            time.sleep(rnd.random() * 0.15)
+            if do_pause:
+                s_admin.execute("SELECT pg_wal_replay_resume()")
+            ok = wait_replayed(s, lsn)
+            if do_stop:
+                os.kill(pid, signal.SIGCONT)
+                do_stop = False
+            if not ok:
+                raise SystemExit("the commit was never replayed")
+            c.execute("SET quicksilver.route = 'heap'")
+            h = c.execute(Q).fetchone()[0]                                    # sees the commit
+            c.execute("SET quicksilver.route = 'auto'")
+            c.execute("SELECT quicksilver.forget_last()")
+            v = c.execute("EXECUTE pin_p").fetchone()[0]                      # #2: same plan, same transaction
+            routed2 += decision(c)[0] == "mirror"
+            bad += v < h
+            newer += v > h
+            c.execute("COMMIT")
+        finally:
+            if do_stop:
+                os.kill(pid, signal.SIGCONT)
+            if do_pause:
+                s_admin.execute("SELECT pg_wal_replay_resume()")
+            c.close()
+            s.close()
+    STATS["pin_routed_first"], STATS["pin_routed_second"] = routed1, routed2
+    say(bad == 0 and newer == 0,
+        f"pin: EXECUTE #2 in the same transaction equals the heap statement that saw the commit "
+        f"({bad} older, {newer} newer of {ROUNDS}; #1 routed {routed1}, #2 routed {routed2}; "
+        f"replay paused {paused}, sidecar stopped {stopped})")
+
+
+# ---------------------------------------------------------------- race
+
+def part_race():
+    """Two statements in one session, each in autocommit: heap, then routed. The routed one must not be
+    older than the heap one that completed before it. The writer makes each commit expensive to redo:
+    a truncate of CP_PAD tables (the commit's record names their old files, which the standby unlinks as
+    part of the redo) besides the counter update, so the commit is visible to snapshots for a longer
+    time than a commit that only updates. Runs for SECONDS seconds (default 200).
+    """
+    pad = int(os.environ.get("CP_PAD", 60))
+    p = primary()
+    for i in range(pad):
+        p.execute(f"CREATE TABLE IF NOT EXISTS public.qs_race_pad_{i} (x int)")
+        p.execute(f"INSERT INTO public.qs_race_pad_{i} SELECT generate_series(1, 500)")
+    stop = threading.Event()
+    commits = [0]
+
+    def writer():
+        w = primary()
+        while not stop.is_set():
+            names = ", ".join(f"public.qs_race_pad_{i}" for i in range(pad))
+            w.execute("BEGIN")
+            w.execute(BUMP)
+            w.execute(f"TRUNCATE {names}")
+            for i in range(pad):
+                w.execute(f"INSERT INTO public.qs_race_pad_{i} SELECT generate_series(1, 500)")
+            w.execute("COMMIT")
+            commits[0] += 1
+        w.close()
+
+    th = threading.Thread(target=writer)
+    th.start()
+    s = standby()
+    bad = routed = total = 0
+    t_end = time.time() + SECONDS
+    try:
+        while time.time() < t_end:
+            s.execute("SET quicksilver.route = 'heap'")
+            h = s.execute(Q).fetchone()[0]
+            s.execute("SET quicksilver.route = 'auto'")
+            s.execute("SELECT quicksilver.forget_last()")
+            v = s.execute(Q).fetchone()[0]
+            routed += decision(s)[0] == "mirror"
+            total += 1
+            bad += v < h
+    finally:
+        stop.set()
+        th.join()
+    STATS["race_pairs"], STATS["race_routed"], STATS["race_commits"] = total, routed, commits[0]
+    say(bad == 0, f"race: routed statement after a heap statement in the same session is never older "
+                  f"({bad} step-backs in {total} pairs; {routed} routed; {commits[0]} commits of {pad} truncated tables)")
+
+
 # ---------------------------------------------------------------- kept
 
 def part_kept():
@@ -394,7 +529,7 @@ def part_func():
     say(refused == ROUNDS and bad == 0, f"func: the statements of a SQL function are refused as nested ({refused} of {ROUNDS} calls refused); the answer is never older than a heap statement that completed before it ({bad} older)")
 
 
-PARTS = {"rc": part_rc, "rc_kept": part_rc_kept, "rr": part_rr, "prep": part_prep, "kept": part_kept, "cursor": part_cursor, "func": part_func}
+PARTS = {"rc": part_rc, "rc_kept": part_rc_kept, "rr": part_rr, "prep": part_prep, "pin": part_pin, "race": part_race, "kept": part_kept, "cursor": part_cursor, "func": part_func}
 
 if __name__ == "__main__":
     chosen = sys.argv[1:] or list(PARTS)

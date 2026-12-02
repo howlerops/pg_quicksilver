@@ -5297,6 +5297,14 @@ qs_current_lsn(void)
 	 * what has been replayed. On a primary every commit a snapshot can see has
 	 * its commit record inserted (an asynchronous commit need not be flushed),
 	 * so the insert position bounds it.
+	 *
+	 * Open question (docs/40, "Defects closed"): on a standby this is the last
+	 * record whose redo returned (GetXLogReplayRecPtr). A commit may be visible
+	 * to snapshots while its redo is still running, so the replay end
+	 * (GetCurrentReplayRecPtr) would bound what a heap snapshot can see more
+	 * tightly. Tried: it makes validate/real/fresh_position.py fail in every
+	 * round (the statement goes to the heap for one record), so it is not in
+	 * this build until that trade is decided.
 	 */
 	return RecoveryInProgress() ? GetXLogReplayRecPtr(NULL) : GetXLogInsertRecPtr();
 }
@@ -7047,6 +7055,13 @@ qs_begin_scan(CustomScanState *node, EState *estate, int eflags)
 			 * not been touched in this transaction, and from what was pinned
 			 * if it has.
 			 */
+			/*
+			 * Skipped for the plan the gate was decided for, in the same transaction. Open
+			 * (docs/40, "Defects closed"): the skip does not check that the replay position is
+			 * unchanged since the decision. Requiring that (tried: qs_gated_pos) makes every
+			 * primary-side statement whose own WAL moved the insert position take the start check,
+			 * and that fails the regression suite (12 of 34 on the CI setup).
+			 */
 			bool		gated = qs_gated_plan == (void *) cs && qs_gated_lxid == MyProc->vxid.lxid;
 
 			qs_gated_plan = NULL;
@@ -8241,7 +8256,17 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 		{
 			qs_registry_moved = true;
 			if (!qs_decide_again)
+			{
+				/*
+				 * The caller comes straight back, and the decision it makes builds mirror
+				 * relations, which qs_build_mirror refuses while DuckDB works in this
+				 * transaction (the attach just ran). The attach is ended here, so the
+				 * retry can wait for and build what it needs; the lakes stay attached.
+				 */
+				if (qs_duck_used)
+					(void) qs_duck_end(false);
 				return NULL;	/* not a decision yet: the caller comes straight back */
+			}
 			QS_HEAP(QR_REGISTRY_CHANGED, NULL, NIL);
 		}
 	}

@@ -58,6 +58,9 @@ def main():
     s = conn(args.sport)
     fails = []
     passes = 0
+    # Re-runnable: a run that stopped part way leaves its rows (ids 99000 and up) and its probe column.
+    p.execute("DELETE FROM ex.t_num WHERE id >= 99000")
+    p.execute("ALTER TABLE ex.t_num DROP COLUMN IF EXISTS qs_probe")
 
     s.execute("SET quicksilver.route = mirror")
     s.execute("SET plan_cache_mode = force_generic_plan")

@@ -50,6 +50,8 @@ F = os.path.join(BASE, "f")
 P_DIR = os.path.join(BASE, "primary")
 S_DIR = os.path.join(BASE, "standby")
 FAIL = []
+# order ids for the two histories: above the 1,000,000 rows the seed loads (seed ids are 1..ROWS)
+ID0 = 5000001
 SYNC = os.environ.get("SYNC_STANDBY") == "1"
 
 
@@ -159,6 +161,68 @@ def sidecar(action, port):
         raise SystemExit(f"sidecar {action}: {r.stdout}{r.stderr}")
 
 
+class Poller:
+    """Samples, while the sidecar comes back against F, the readiness endpoint and the surviving
+    standby's report of public.orders (quicksilver.mirror_status). The question it answers: while
+    the table waits for its re-snapshot, does readiness name the table, and does the report read
+    0/0 until the snapshot is done?"""
+
+    def __init__(self):
+        import threading
+        self.samples = []
+        self.stopped = threading.Event()
+        self.th = threading.Thread(target=self.loop, daemon=True)
+
+    def start(self):
+        self.th.start()
+
+    def stop(self):
+        self.stopped.set()
+        self.th.join(timeout=30)
+
+    def loop(self):
+        import urllib.request
+        c = None
+        while not self.stopped.is_set():
+            ready, body = None, ""
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{HPORT}/readyz", timeout=2) as r:
+                    ready, body = r.status, r.read().decode(errors="replace")
+            except Exception as e:  # not ready is an HTTP error, not a failure of the poll
+                ready, body = getattr(e, "code", None), getattr(e, "reason", str(e))
+            try:
+                if c is None:
+                    c = conn(SPORT)
+                row = c.execute("SELECT applied_lsn::text, fresh, left(reason, 200) FROM quicksilver.mirror_status() "
+                                "WHERE heap = 'public.orders'::regclass").fetchone()
+            except Exception:
+                c = None
+                row = None
+            self.samples.append((time.time(), ready, body, row))
+            time.sleep(0.2)
+
+    def report(self):
+        n = len(self.samples)
+        named = sum(1 for _, _, body, _ in self.samples if "orders" in str(body))
+        zero = sum(1 for _, _, _, row in self.samples if row and row[0] in ("0/0", None))
+        # what readiness said in the samples where the report read 0/0 (the table waits for its snapshot)
+        for t, ready, body, row in [s for s in self.samples if s[3] and s[3][0] in ("0/0", None)][:3]:
+            print(f"     poll: 0/0 sample at +{t - self.samples[0][0]:.1f} s: readiness {ready} {str(body)[:200]!r} report {row}")
+        print(f"     poll: {n} samples while the sidecar came back; readiness named public.orders in {named}; "
+              f"the report read 0/0 in {zero}")
+        last_zero = None
+        for t, ready, body, row in self.samples:
+            if row and row[0] in ("0/0", None):
+                last_zero = t
+        if self.samples and last_zero is not None:
+            end = self.samples[-1][0]
+            print(f"     poll: the report was 0/0 until {last_zero - self.samples[0][0]:.1f} s "
+                  f"(of {end - self.samples[0][0]:.1f} s sampled)")
+        if self.samples:
+            print(f"     poll: first sample {self.samples[0][1]} {str(self.samples[0][2])[:160]!r} {self.samples[0][3]}")
+            print(f"     poll: last sample  {self.samples[-1][1]} {str(self.samples[-1][2])[:160]!r} {self.samples[-1][3]}")
+
+
 def postmaster_pid(datadir):
     with open(os.path.join(datadir, "postmaster.pid")) as f:
         return int(f.readline())
@@ -199,10 +263,10 @@ def main():
     OLD = 400
     for i in range(OLD):
         p.execute("INSERT INTO public.orders (id, customer_id, status, amount, created_at) "
-                  "VALUES (%s, 1, 'old-history', 1.00, now())", (100001 + i,))
+                  "VALUES (%s, 1, 'old-history', 1.00, now())", (ID0 + i,))
     target = cur_lsn(p)
     p.execute("INSERT INTO public.orders (id, customer_id, status, amount, created_at) "
-              "VALUES (%s, 1, 'old-history', 1.00, now())", (100001 + OLD,))
+              "VALUES (%s, 1, 'old-history', 1.00, now())", (ID0 + OLD,))
     if SYNC:
         say(not wait_mirror(target, secs=20),
             "the mirror holds back the commits F has not received (synchronized_standby_slots names F)")
@@ -241,7 +305,7 @@ def main():
     first = cur_lsn(fc)
     for i in range(50):
         fc.execute("INSERT INTO public.orders (id, customer_id, status, amount, created_at) "
-                   "VALUES (%s, 2, 'new-history', 2.00, now())", (100001 + i,))
+                   "VALUES (%s, 2, 'new-history', 2.00, now())", (ID0 + i,))
     target = cur_lsn(fc)
     print("     the new history spans %X to %X; the mirror's applied position is %s"
           % (first, target, mirror_applied()[0]))
@@ -259,10 +323,14 @@ def main():
 
     # 5. the sidecar comes back against F
     log_at = os.path.getsize(os.path.join(BASE, "mirror.log"))
+    poll = Poller()
+    poll.start()
     sidecar("start", FPORT)
     caught = wait_confirmed(FPORT, target)
     time.sleep(2)
+    poll.stop()
     say(caught, "the sidecar confirmed the new primary's position")
+    poll.report()
     with open(os.path.join(BASE, "mirror.log"), errors="replace") as f:
         f.seek(log_at)
         resnap = [ln for ln in f if "not resuming this table" in ln]

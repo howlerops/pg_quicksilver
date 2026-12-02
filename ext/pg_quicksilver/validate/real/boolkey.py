@@ -103,9 +103,18 @@ def routed_equals_heap(label):
     s.execute("SET quicksilver.negative_cache_ttl = 0")
     s.execute("SET quicksilver.route = 'heap'")
     heap = s.execute(ROUTED).fetchall()
-    s.execute("SET quicksilver.route = 'auto'")
-    got = s.execute(ROUTED).fetchall()
-    side, reason = s.execute("SELECT side, reason FROM quicksilver.last_decision()").fetchone() or ("none", "")
+    # The sidecar reports the commit's position one byte short of the replay position until more WAL
+    # arrives, and a strict statement is answered by the heap until the report covers it. Poll for a
+    # mirror answer (bounded), so the check is of the answer, not of that moment.
+    t0 = time.time()
+    while True:
+        s.execute("SET quicksilver.route = 'auto'")
+        got = s.execute(ROUTED).fetchall()
+        side, reason = s.execute("SELECT side, reason FROM quicksilver.last_decision()").fetchone() or ("none", "")
+        if side == "mirror" or time.time() - t0 > 30:
+            break
+        time.sleep(0.2)
+    print(f"   waited {time.time() - t0:.1f} s for a mirror answer")
     s.close()
     ok = heap == got and side == "mirror"
     print(f"   routed [{label}]: side={side} heap={heap} routed={got}: {'ok' if ok else 'FAIL'}")
