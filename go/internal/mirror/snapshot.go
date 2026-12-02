@@ -234,7 +234,7 @@ func (t *Table) snapshotRows(ctx context.Context, conn *pgx.Conn, atLSN string) 
 	t.State.DeltaFiles = nil
 	t.State.BaseRows = n
 	t.State.DeltaRows = 0
-	t.State.AppliedLSN = atLSN
+	t.State.AppliedLSN, t.State.Timeline = atLSN, DecodingTimeline()
 	return n, t.finishSnapshot()
 }
 

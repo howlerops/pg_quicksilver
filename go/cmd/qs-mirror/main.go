@@ -711,6 +711,16 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 	spool.attach(st)
 	defer spool.attach(nil)
 
+	// The timeline this stream reads, before anything is snapshotted or applied:
+	// every position recorded from here on carries it (mirror/timeline.go), and
+	// the resume decision below checks the recorded ones against this history.
+	cur, forks, err := st.Timeline(ctx)
+	if err != nil {
+		return fmt.Errorf("read the server's timeline: %w", err)
+	}
+	mirror.SetDecodingTimeline(cur)
+	log.Info("decoding on the server's timeline", "timeline", cur, "forks", len(forks))
+
 	consistent, created, err := st.CreateSlot(ctx)
 	if err != nil {
 		return fmt.Errorf("create slot: %w", err)
@@ -778,6 +788,7 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 			return fmt.Errorf("cannot compare the mirror with its slot, so will not resume: %w", err)
 		}
 		applied := make(map[string]string, len(tables))
+		recorded := make(map[string]uint32, len(tables))
 		for q, t := range tables {
 			// A halted table's applied_lsn stopped when it halted, so the
 			// comparison would always say "re-snapshot" — which is the rebuild
@@ -786,8 +797,11 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 				continue
 			}
 			applied[q] = t.State.AppliedLSN
+			recorded[q] = t.State.Timeline
 		}
-		plan := planResume(applied, confirmed)
+		// planResume compares with the slot; planTimeline with the server's
+		// history. A table either names is re-snapshotted, and says why.
+		plan := mergePlans(planResume(applied, confirmed), planTimeline(applied, recorded, cur, forks))
 		// The rebuilds an operator asked for go through the same path, for the
 		// same reason it exists: the stream resumes from the slot's older
 		// position, so the table needs a snapshot with an exact LSN floor.
@@ -795,6 +809,30 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 			plan = append(plan, resnapshot{q, "an operator asked for this halted table to be rebuilt (" +
 				rebuildMarker + " file)"})
 		}
+		// A table waiting for its re-snapshot is out of service until that
+		// snapshot is taken: readiness says so, and the reporter may not vouch
+		// for it (extension.go, awaitRebuild). Whatever way this attempt ends,
+		// the mark is taken off again, because the health object outlives the
+		// attempt and a table left marked would hold the Pod unready for good.
+		// A table already halted is not re-marked here; its halt is its own.
+		var awaiting []string
+		for _, r := range plan {
+			if tables[r.Table].Halted() == "" {
+				awaiting = append(awaiting, r.Table)
+				h.SetHalted(r.Table, "waiting for a re-snapshot: "+r.Reason)
+				ext.awaitRebuild(r.Table, true)
+			}
+		}
+		release := func() {
+			for _, q := range awaiting {
+				if tables[q].Halted() == "" {
+					h.ClearHalted(q)
+				}
+				ext.awaitRebuild(q, false)
+			}
+			awaiting = nil
+		}
+		defer release()
 		// resnapshotTables stops at the first table that fails. If that table
 		// failed because the source holds something it cannot represent, it is
 		// halted (or stays halted) and the others are tried again without it;
@@ -833,6 +871,7 @@ func runMirror(ctx context.Context, log *slog.Logger, o options, h *health.Healt
 				}
 			}
 		}
+		release()
 		log.Info("resuming from the existing slot", "slot", o.slot,
 			"confirmed", pglogrepl.LSN(confirmed))
 		if err := st.Start(ctx, 0); err != nil {

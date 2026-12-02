@@ -107,6 +107,8 @@ type extLink struct {
 
 	mu      sync.Mutex
 	blocked map[string]bool // tables the pump says must not be read: halted
+	// waiting is the tables a resume has marked for a re-snapshot (awaitRebuild).
+	waiting map[string]bool
 	known   map[string]bool // tables in QS_TABLES
 	// vouched is the set of configured tables this PROCESS has positively found
 	// healthy and handed to the lake (vouch, after lakeReconcile). Until a table
@@ -186,6 +188,7 @@ func newExtLink(log *slog.Logger, o options) *extLink {
 	e := &extLink{log: log, o: o, dirty: true,
 		schema:  env("QS_EXTENSION_SCHEMA", "quicksilver_mirror"),
 		blocked: map[string]bool{}, known: map[string]bool{}, reported: map[string]string{},
+		waiting: map[string]bool{},
 		vouched: map[string]bool{}, live: map[string]bool{}, blankNeeded: true,
 		claim: &claimer{log: log, node: o.slot, tables: o.tables},
 		jdCfg: map[string][]string{}, jdPub: map[string]map[string]bool{},
@@ -294,9 +297,28 @@ func (e *extLink) vouch(tables map[string]*mirror.Table) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for q, t := range tables {
-		if t.Halted() == "" {
+		if t.Halted() == "" && !e.waiting[q] {
 			e.vouched[q] = true
 		}
+	}
+}
+
+// awaitRebuild marks a table as waiting for the re-snapshot that the resume
+// decision (resume.go) has asked for, or clears the mark. A table so marked reads
+// as blocked, so its report is 0/0, and is never vouched for, until the snapshot
+// is taken. Clearing does not unblock: observe recomputes that on the next tick,
+// and until then the table stays blocked, which errs the right way.
+func (e *extLink) awaitRebuild(q string, on bool) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if on {
+		e.waiting[q] = true
+		e.blocked[q] = true
+	} else {
+		delete(e.waiting, q)
 	}
 }
 
@@ -312,7 +334,7 @@ func (e *extLink) observe(tables map[string]*mirror.Table) {
 	}
 	e.mu.Lock()
 	for q, t := range tables {
-		e.blocked[q] = t.Halted() != ""
+		e.blocked[q] = t.Halted() != "" || e.waiting[q]
 	}
 	e.mu.Unlock()
 	// The join domain configuration changes the registry: its companion is

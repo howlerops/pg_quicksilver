@@ -2231,7 +2231,10 @@ leaves the janitor eleven missed refreshes of margin: about 78 KB an hour became
 - `synchronized_standby_slots` is not set or checked by the plugin; the sidecar now warns
   when it is empty and docs/16 lists it. A synced failover slot does survive a promotion
   and the other replicas resume from it (docs/15, "The empty value", measured). With the
-  setting empty, a mirror can hold transactions the promoted standby never received.
+  setting empty, a mirror could hold transactions the promoted standby never received
+  and skip the new primary's first writes; the sidecar now checks its position against
+  the server's timeline history on every resume and re-snapshots instead (docs/15, "The
+  same case with the sidecar").
 - A shipped allowlist row that an operator deleted comes back after a dump and restore
   (the deletion is not in the dump). `quicksilver.ddl_log` in a dump was not examined,
   and no test restores `quicksilver.lakes`.

@@ -91,6 +91,9 @@ const WatermarkFile = "watermark.json"
 type Watermark struct {
 	// AppliedLSN is the commit LSN every table in Tables had applied through.
 	AppliedLSN string `json:"applied_lsn"`
+	// Timeline is the server timeline AppliedLSN was decoded on (timeline.go).
+	// Zero when unknown: a watermark written before timelines were recorded.
+	Timeline uint32 `json:"timeline,omitempty"`
 	// Tables maps a qualified table name to the applied_lsn its MANIFEST held
 	// when this was written. The watermark speaks for a table only while its
 	// manifest still holds exactly that.
@@ -290,6 +293,7 @@ func SyncWatermark(root, confirmLSN string) error {
 
 	w := Watermark{
 		AppliedLSN: lsnString(c - 1),
+		Timeline:   DecodingTimeline(),
 		Tables:     map[string]string{},
 		WrittenAt:  time.Now().UTC(),
 	}

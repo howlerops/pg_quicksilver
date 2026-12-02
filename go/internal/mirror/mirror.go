@@ -50,7 +50,10 @@ import (
 )
 
 type State struct {
-	AppliedLSN string   `json:"applied_lsn"`
+	AppliedLSN string `json:"applied_lsn"`
+	// Timeline is the server timeline AppliedLSN was decoded on (timeline.go).
+	// Zero when unknown: a state written before timelines were recorded.
+	Timeline   uint32   `json:"timeline,omitempty"`
 	BaseFiles  []string `json:"base_files"`
 	DeltaFiles []string `json:"delta_files"`
 	Seq        int      `json:"seq"`
@@ -379,7 +382,7 @@ func NewKeyed(root, schema, table string, keys []string, cols map[string]string,
 	// re-snapshot.
 	t.wm.disk, t.wm.mem, t.wm.halted = t.State.AppliedLSN, t.State.AppliedLSN, t.State.Halted != ""
 	if w, err := ReadWatermark(root); err == nil {
-		t.State.AppliedLSN = effectiveLSN(t.Qualified, t.State.AppliedLSN, w)
+		t.State.AppliedLSN, t.State.Timeline = effectiveApplied(t.Qualified, t.State.AppliedLSN, t.State.Timeline, w)
 		t.wm.mem = t.State.AppliedLSN
 	}
 	t.noteFormats()
@@ -1062,7 +1065,7 @@ func (t *Table) apply(txns []changestream.Transaction) (ApplyStats, error) {
 		//
 		// The first Apply of a process still writes: its publish is what
 		// collects the files a previous process retired (publisher.sweep).
-		t.State.AppliedLSN = last
+		t.advance(last)
 		t.noteApplied(last)
 		a.stats.AppliedLSN = last
 		a.stats.Phases = a.phases
@@ -1078,7 +1081,7 @@ func (t *Table) apply(txns []changestream.Transaction) (ApplyStats, error) {
 		}
 	}
 	a.lap("markdead")
-	t.State.AppliedLSN = last
+	t.advance(last)
 	if err := t.saveState(); err != nil {
 		return ApplyStats{}, err
 	}
