@@ -1686,6 +1686,20 @@ The validation of the digest is the DDL storm (`validate/real/hardening/storm_dd
 routed readers on the standby: no 40P01, no wrong answer) and the churn of
 unrelated DDL (`validate/real/hardening/churn_reads.py`), on the same build.
 
+The storm script used to report freshness itself: a thread told the registry, every
+25 ms, that the mirror had applied whatever the standby had replayed. With the sidecar
+behind, that made the router read a stale mirror, and the script then printed its own
+doing as wrong answers (691 of 1,001 routed reads with the sidecar paused; each was
+exactly the mirror's content, and the registry held the value the thread wrote). The
+thread is gone: the script needs a real sidecar and refuses to start without a fresh
+mirror. Each routed answer must lie between heap counts taken just before and after it
+and keep an invariant of the writers. Two 120 s runs with DDL every 5 s: 788 and 702
+routed reads, none wrong. The report functions are not open to that mistake from an
+application: they are revoked from PUBLIC in the install scripts and a plain role is
+refused (`sql/permissions.sql`). `txfuzz.py` now exits 2 when no mirror is fresh instead
+of running and routing nothing; 1,000 scripts, seed 1: 13,474 statements, 3,587 answered
+by the mirror, no script differed, no connection lost.
+
 ## Promotion
 
 A promoted standby is not fed. Its sidecar stands down and drops its replication
@@ -2308,8 +2322,16 @@ leaves the janitor eleven missed refreshes of margin: about 78 KB an hour became
 
 ### Still open
 
-- The start check skipped for a plan decided by the same statement, and the untraced
-  pin branch (end of "Starting").
+- Two plans at one address inside a single client statement could share one start
+  check (end of "Starting"); not reproduced.
+- The cold-statement fix has no deterministic test, and a routed answer older than a
+  heap answer in the replay window was never caught, so the standby position change is
+  tested by its window, not by a failing answer (both in "Starting").
+- Strict freshness routes about one statement in ten while anything writes at 50
+  commits a second ("Starting"); whether strict stays the default is a product decision.
+- A mirrored table dropped and not created again keeps its mirror until it is removed
+  from the sidecar's list. Without the DDL capture trigger a re-created table is found
+  only at the sidecar's next start.
 - Slow ticks under sustained writes.
 - `synchronized_standby_slots` is not set or checked by the plugin; the sidecar now warns
   when it is empty and docs/16 lists it. A synced failover slot does survive a promotion
