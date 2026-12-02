@@ -2092,10 +2092,25 @@ The script's `max_lag` step was wrong on its own account: it assumed one write l
 small gap, and a vacuum after an earlier bulk update put 1.4 MB of WAL between the report
 and replay. It now reads the gap and expects the answer that follows from it.
 
-Not examined: a commit replayed after a statement's snapshot is taken and before its
-position is read is in a mirror at that position and not in the snapshot; and the lake
-read of a kept plan could see a manifest published after its check. Neither is new and
-neither was shown to happen.
+Checked (2026-12-02; `validate/real/snapshot_order.py`): two orderings that could have
+made a routed answer differ from the heap's do not. A statement's position `R` is read
+when it is planned, and a READ COMMITTED statement's snapshot is taken after that, so a
+routed simple statement is the table as of a point between its start and its snapshot.
+It can be older than a heap statement running at the same moment, never older than one
+that completed before it started, and never newer than one that started after it
+completed. A cached plan reads `R` when it starts, after its snapshot, within the same
+bounds. REPEATABLE READ and SERIALIZABLE are never routed, planned or kept. The lake is
+read after the freshness check; a manifest published in between holds only commits the
+standby has already replayed. Nothing pins a lake version: the pin records positions.
+Over 200 s each: READ COMMITTED 3,138 routed, cached plans 2,926 routed, none older or
+newer; REPEATABLE READ 1,957 rounds, none routed. So "identical to the heap" means
+identical to a heap statement at some instant inside the statement, not at its snapshot.
+
+Two things are left from that work. A plan decided and started by the same statement
+skips the start check; the only path found between the two needs an error caught in the
+same transaction and then a reuse of that plan, and it was not reproduced. And for a
+second routed statement in one transaction, which branch (the pinned position or a fresh
+check) admitted it was not traced; its answers were equal to the heap in 40 of 40.
 
 A restart also no longer writes to the primary when it has nothing to say: the DDL
 capture function is rewritten only if it differs, and a claim younger than two heartbeats
@@ -2226,7 +2241,8 @@ leaves the janitor eleven missed refreshes of margin: about 78 KB an hour became
 
 ### Still open
 
-- The two unexamined orderings at the end of "Starting".
+- The start check skipped for a plan decided by the same statement, and the untraced
+  pin branch (end of "Starting").
 - Slow ticks under sustained writes.
 - `synchronized_standby_slots` is not set or checked by the plugin; the sidecar now warns
   when it is empty and docs/16 lists it. A synced failover slot does survive a promotion

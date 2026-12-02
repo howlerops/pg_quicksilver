@@ -18,6 +18,7 @@ no explicit prepare), each execution in its own transaction, and asserts:
 usage: prepared_now.py ROUTED_PORT [HEAP_PORT]     (HEAP_PORT defaults to ROUTED_PORT, a second connection)
 Exit status 1 on any failure.
 """
+import datetime
 import sys
 
 import psycopg
@@ -27,11 +28,15 @@ HEAP = int(sys.argv[2]) if len(sys.argv) > 2 else ROUTED
 N = 20
 FAILS = 0
 
+# The seed's created_at spans 2024-01-01 to 2024-01-03. The window must start inside it whatever
+# today is, or it matches no row, the planner prices the custom plans as trivial and they stay on
+# the heap (a fixed 1063 days did that from 2026-12-02 on).
+DAYS = (datetime.datetime.now(datetime.timezone.utc).date() - datetime.date(2024, 1, 2)).days
 # routed: the clock enters as now(); heap: the same window, with the transaction's instant as a parameter
 DASH = ("SELECT count(*), sum(amount) FROM public.orders "
-        "WHERE created_at >= now() - interval '1063 days'")
+        f"WHERE created_at >= now() - interval '{DAYS} days'")
 HEAP_DASH = ("SELECT count(*), sum(amount) FROM public.orders "
-             "WHERE created_at >= %s::timestamptz - interval '1063 days'")
+             f"WHERE created_at >= %s::timestamptz - interval '{DAYS} days'")
 # a window that holds for any clock: its answer never moves, so it checks routing and equality alone
 STABLE = ("SELECT status, count(*) FROM public.orders "
           "WHERE created_at >= now() - interval '2000 days' GROUP BY status")
