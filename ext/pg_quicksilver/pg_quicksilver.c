@@ -5299,15 +5299,18 @@ qs_current_lsn(void)
 	 * its commit record inserted (an asynchronous commit need not be flushed),
 	 * so the insert position bounds it.
 	 *
-	 * Open question (docs/40, "Defects closed"): on a standby this is the last
-	 * record whose redo returned (GetXLogReplayRecPtr). A commit may be visible
-	 * to snapshots while its redo is still running, so the replay end
-	 * (GetCurrentReplayRecPtr) would bound what a heap snapshot can see more
-	 * tightly. Tried: it makes validate/real/fresh_position.py fail in every
-	 * round (the statement goes to the heap for one record), so it is not in
-	 * this build until that trade is decided.
+	 * On a standby it is the replay END (GetCurrentReplayRecPtr), not the last
+	 * record whose redo returned (GetXLogReplayRecPtr). A commit becomes visible
+	 * to snapshots inside its own redo (the transaction is expired from the
+	 * known-xids before the rest of the redo: invalidations, locks, and the
+	 * unlinking of dropped relation files). So while that redo runs, a heap
+	 * snapshot can see the commit while GetXLogReplayRecPtr is still below the
+	 * commit's end. A mirror routed at the lower position would then lack a
+	 * commit the heap already showed, which is an older answer. The mirror only
+	 * holds a commit once replay has passed its end (replaygate.go), so at the
+	 * replay end the statement waits for the mirror rather than reading past it.
 	 */
-	return RecoveryInProgress() ? GetXLogReplayRecPtr(NULL) : GetXLogInsertRecPtr();
+	return RecoveryInProgress() ? GetCurrentReplayRecPtr(NULL) : GetXLogInsertRecPtr();
 }
 
 /*
