@@ -2126,6 +2126,28 @@ mirror relations. The attach is ended before the retry. `freshness.py` straight 
 sidecar start: 1 of 3 runs failed that step before, 3 of 3 pass after. There is no
 deterministic test for it.
 
+On a standby the position `R` is now the replay end, the end of the record whose redo is
+running, and not the end of the last record whose redo returned (what
+`pg_last_wal_replay_lsn()` shows). A commit becomes visible to standby snapshots inside
+its own redo, before the rest of it (invalidations, lock release, unlinking the files of
+dropped tables), so a heap statement can show a commit while the replayed position is
+still below its end, and a mirror admitted at that position could lack it.
+`validate/real/replay_window.py` shows the window without a mirror: with a commit that
+drops 3,000 tables, the marker row was visible for 68 to 233 ms before the replayed
+position passed the commit, in 10 of 10 rounds, and in 0 of 3 with three tables. A routed
+answer older than a heap answer before it was not caught on the old build (0 in 516 pairs
+of which 125 were routed, across three runs), so this closes a window that was proven to
+exist, not a wrong answer that was seen. It costs nothing measurable: of 300 statements
+with a writer at about 50 commits a second on another table, 27 were routed before and
+29 and 36 after; with no writer, 300 before and after. An earlier note that the change
+broke `fresh_position.py` was wrong (5 of 5 with it); that failure came from a different
+change tried at the same time.
+
+That measurement also shows what strict freshness costs by default: with anything
+writing at that rate, about one statement in ten is routed, because the report trails
+replay by up to a report interval. `quicksilver.max_lag` and `quicksilver.freshness_wait`
+are the settings for that.
+
 A restart also no longer writes to the primary when it has nothing to say: the DDL
 capture function is rewritten only if it differs, and a claim younger than two heartbeats
 is left alone.
