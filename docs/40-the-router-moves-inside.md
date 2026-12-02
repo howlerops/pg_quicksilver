@@ -2106,11 +2106,25 @@ Over 200 s each: READ COMMITTED 3,138 routed, cached plans 2,926 routed, none ol
 newer; REPEATABLE READ 1,957 rounds, none routed. So "identical to the heap" means
 identical to a heap statement at some instant inside the statement, not at its snapshot.
 
-Two things are left from that work. A plan decided and started by the same statement
-skips the start check; the only path found between the two needs an error caught in the
-same transaction and then a reuse of that plan, and it was not reproduced. And for a
-second routed statement in one transaction, which branch (the pinned position or a fresh
-check) admitted it was not traced; its answers were equal to the heap in 40 of 40.
+A plan decided and started by the same statement skips the start check. That is sound:
+its position was read when the statement was planned, and an answer as of any instant
+inside the statement is a correct one. The skip is now tied to the client statement as
+well as to the plan and the transaction (the statement's start time is compared), so a
+statement that failed after planning, caught by a savepoint, cannot lend its check to a
+later one. What is left is two plans at one address inside a single client statement,
+which needs a function that catches an error between planning and starting a routed
+statement; it was not reproduced. For a second routed statement in one transaction the
+pinned position admits a mirror only at or past the live replay position:
+`snapshot_order.py pin`, 200 rounds with replay paused in 101 and the sidecar stopped
+in 110, none older and none newer.
+
+A statement whose first attach of the lake coincided with a registry change was answered
+by the heap without waiting ("mirror relation is not built while DuckDB works in this
+transaction"), which is what the first statement after a sidecar start tends to meet. The
+attach marked DuckDB as working in the transaction, and the retry then refused to build
+mirror relations. The attach is ended before the retry. `freshness.py` straight after a
+sidecar start: 1 of 3 runs failed that step before, 3 of 3 pass after. There is no
+deterministic test for it.
 
 A restart also no longer writes to the primary when it has nothing to say: the DDL
 capture function is rewritten only if it differs, and a claim younger than two heartbeats

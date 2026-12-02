@@ -724,6 +724,7 @@ typedef enum QsApplied
 static void *qs_gated_plan = NULL;
 static double qs_gated_waited_ms = 0;
 static LocalTransactionId qs_gated_lxid = InvalidLocalTransactionId;
+static TimestampTz qs_gated_stmt = 0;	/* the client statement that made it */
 
 typedef struct QsLast
 {
@@ -7056,13 +7057,19 @@ qs_begin_scan(CustomScanState *node, EState *estate, int eflags)
 			 * if it has.
 			 */
 			/*
-			 * Skipped for the plan the gate was decided for, in the same transaction. Open
-			 * (docs/40, "Defects closed"): the skip does not check that the replay position is
-			 * unchanged since the decision. Requiring that (tried: qs_gated_pos) makes every
-			 * primary-side statement whose own WAL moved the insert position take the start check,
-			 * and that fails the regression suite (12 of 34 on the CI setup).
+			 * Skipped only for the plan the gate was decided for, by the same client
+			 * statement of the same transaction. The position it was checked against
+			 * was read when that statement was planned, and an answer as of any
+			 * instant inside a statement is a correct one, so the replay moving in
+			 * between does not matter. The statement's start time is part of the
+			 * test so that a plan decided by a statement that then failed (caught by
+			 * a savepoint) cannot lend its check to a later statement whose plan
+			 * happens to sit at the same address. What is left: two plans at one
+			 * address inside one client statement (a function that catches an error
+			 * between planning and starting a routed statement, then plans another).
 			 */
-			bool		gated = qs_gated_plan == (void *) cs && qs_gated_lxid == MyProc->vxid.lxid;
+			bool		gated = qs_gated_plan == (void *) cs && qs_gated_lxid == MyProc->vxid.lxid &&
+				qs_gated_stmt == GetCurrentStatementStartTimestamp();
 
 			qs_gated_plan = NULL;
 			if (!gated)
@@ -8477,6 +8484,7 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 	}
 	qs_gated_plan = (void *) result->planTree;
 	qs_gated_lxid = MyProc->vxid.lxid;
+	qs_gated_stmt = GetCurrentStatementStartTimestamp();
 	return result;
 #undef QS_HEAP
 }
