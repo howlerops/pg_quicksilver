@@ -162,6 +162,13 @@ type extLink struct {
 	// applied is the end of the last transaction the pump applied in this
 	// stream, when it holds nothing unapplied: see position.
 	applied atomic.Uint64
+	// changed is, per table, the end of the last transaction the pump has applied
+	// that changes it (appliedTo). floor is, per table, the position its lake
+	// table was published at when this process first reported it (lsns, floorSet).
+	// Both are under mu, and feed the last-change report (lastChanges).
+	changed  map[string]uint64
+	floor    map[string]uint64
+	floorSet map[string]bool
 	// replay is the standby's replay position as the pump last read it, or
 	// no limit with the gate off (setReplay, reportFor).
 	replay atomic.Uint64
@@ -183,6 +190,7 @@ func newExtLink(log *slog.Logger, o options) *extLink {
 		claim: &claimer{log: log, node: o.slot, tables: o.tables},
 		jdCfg: map[string][]string{}, jdPub: map[string]map[string]bool{},
 		jdPend: map[string]map[string]bool{}, jdSent: map[joinKey]bool{},
+		changed: map[string]uint64{}, floor: map[string]uint64{}, floorSet: map[string]bool{},
 		nudge: make(chan struct{}, 1)}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("QS_EXTENSION"))) {
 	case "off", "0", "false", "no":
@@ -270,6 +278,10 @@ func (e *extLink) unvouch() {
 	}
 	e.mu.Lock()
 	e.vouched = map[string]bool{}
+	// A new attempt may rebuild a table's lake state: its floor is taken again
+	// from the first publication it is reported with. changed is kept: it only
+	// ever raises the bound, and every change this process applied is in it.
+	e.floorSet = map[string]bool{}
 	e.mu.Unlock()
 }
 
@@ -605,7 +617,76 @@ func (e *extLink) lsns() map[string]string {
 			out[q] = pendingReport
 			continue
 		}
+		// The lake table as first published in this process: every change to it at or
+		// before that position is in the lake, and every later one was applied here
+		// (changed). See lastChanges.
+		if !e.floorSet[q] {
+			e.floorSet[q] = true
+			e.floor[q] = parseLSNBytes(st.PublishedLSN)
+		}
 		out[q] = fmt.Sprintf("%X/%X", uint32(lsn>>32), uint32(lsn))
+	}
+	return out
+}
+
+// appliedTo records that the pump has applied the transactions of head to table q
+// (the qualified name): the last of them that changes q ends at its NextLSN. Called
+// after the table's Apply, and before the stream is confirmed or the applied position
+// moves past head, so that a report never covers a change this has not recorded.
+func (e *extLink) appliedTo(q string, head []changestream.Transaction) {
+	if e == nil {
+		return
+	}
+	var through uint64
+	for _, t := range head {
+		if t.Touches(q) {
+			if at := changestream.ParseLSN(t.NextLSN); at > through {
+				through = at
+			}
+		}
+	}
+	if through == 0 {
+		return
+	}
+	e.mu.Lock()
+	if through > e.changed[q] {
+		e.changed[q] = through
+	}
+	e.mu.Unlock()
+}
+
+// lastChanges is, for each table of now that has an LSN, the last change to it that
+// the mirror can hold at or before that LSN: the later of the position it was first
+// published at (the floor) and the last change the pump applied. A statement may
+// read the mirror past its position when this is at or before that position (qs_fresh_at),
+// and the bound is never below a change in the mirror, so it errs only towards the heap.
+// Called after lsns, which read the node's position: a change at or before that position
+// was applied, and recorded, before it was read.
+func (e *extLink) lastChanges(now map[string]string) map[string]string {
+	out := make(map[string]string, len(now))
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for q, lsn := range now {
+		if lsn == "" || lsn == pendingReport {
+			continue
+		}
+		if lsn == "0/0" {
+			out[q] = lsn
+			continue
+		}
+		last := e.changed[q]
+		if e.floorSet[q] && e.floor[q] > last {
+			last = e.floor[q]
+		}
+		if last == 0 {
+			// Nothing known: the bound is the report itself, which is the strictest
+			// one a statement can be given (no change lies after the report).
+			last = parseLSNBytes(lsn)
+		}
+		if last == 0 {
+			last = 1 // a valid position: 0 would be read as "no bound given"
+		}
+		out[q] = fmt.Sprintf("%X/%X", uint32(last>>32), uint32(last))
 	}
 	return out
 }
@@ -661,6 +742,15 @@ SELECT quicksilver.report_applied_lsn(c.oid, v.lsn)
   JOIN pg_catalog.pg_namespace n ON n.nspname = v.s
   JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = v.t`
 
+// extReportBoundSQL is extReportSQL with the bound: the last change at or before the
+// position (lastChanges). One statement, so a table's position and its bound are
+// never read from different reports.
+const extReportBoundSQL = `
+SELECT quicksilver.report_applied_lsn(c.oid, v.lsn, v.bound)
+  FROM unnest($1::text[], $2::text[], $3::pg_lsn[], $4::pg_lsn[]) AS v(s, t, lsn, bound)
+  JOIN pg_catalog.pg_namespace n ON n.nspname = v.s
+  JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = v.t`
+
 // run reports until ctx ends. One statement per report, on a connection that
 // is kept; a report is sent when an LSN moved and otherwise once a heartbeat.
 // Every failure is survivable: the connection is dropped and made again, and
@@ -675,7 +765,8 @@ func (e *extLink) run(ctx context.Context) {
 			_ = conn.Close(context.WithoutCancel(ctx))
 		}
 	}()
-	var last map[string]string
+	var last, lastBound map[string]string
+	var withBound bool // the local server has report_applied_lsn(regclass, pg_lsn, pg_lsn)
 	var sentAt, absentAt time.Time
 	var lastErr string
 	var starting startingGate
@@ -717,7 +808,9 @@ func (e *extLink) run(ctx context.Context) {
 			st.RequestKeepalive()
 		}
 		now := e.lsns()
-		if conn != nil && sameLSNs(now, last) && time.Since(sentAt) < extHeartbeat {
+		// After lsns: the bounds read what has been applied at the position it read.
+		bounds := e.lastChanges(now)
+		if conn != nil && sameLSNs(now, last) && sameLSNs(bounds, lastBound) && time.Since(sentAt) < extHeartbeat {
 			continue
 		}
 		if conn == nil {
@@ -736,7 +829,13 @@ func (e *extLink) run(ctx context.Context) {
 				absentAt = time.Now() // not installed here (yet): look again in a minute
 				continue
 			}
-			conn, absentAt, last = c, time.Time{}, nil
+			// An extension from before the bound (0.1) has the two-argument report only:
+			// it is reported exact, which is what it always did.
+			var haveBound bool
+			if err := c.QueryRow(ctx, `SELECT to_regprocedure('quicksilver.report_applied_lsn(regclass,pg_lsn,pg_lsn)') IS NOT NULL`).Scan(&haveBound); err != nil {
+				haveBound = false
+			}
+			conn, absentAt, last, lastBound, withBound = c, time.Time{}, nil, nil, haveBound
 			starting.reset()
 			if e.blankNeeded {
 				// The registered tables' reports, from before this process (blank.go).
@@ -761,6 +860,7 @@ func (e *extLink) run(ctx context.Context) {
 			}
 		}
 		schemas, names, lsns := make([]string, 0, len(now)), make([]string, 0, len(now)), make([]string, 0, len(now))
+		bnds := make([]string, 0, len(now))
 		var pSchemas, pNames []string
 		for q, lsn := range now {
 			s, n, _ := strings.Cut(q, ".")
@@ -772,6 +872,7 @@ func (e *extLink) run(ctx context.Context) {
 				continue
 			}
 			schemas, names, lsns = append(schemas, s), append(names, n), append(lsns, lsn)
+			bnds = append(bnds, bounds[q])
 		}
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		var err error
@@ -794,7 +895,9 @@ func (e *extLink) run(ctx context.Context) {
 					"EXTENSION pg_quicksilver UPDATE on the primary adds the mark")
 			}
 		}
-		if err == nil {
+		if err == nil && withBound {
+			_, err = conn.Exec(rctx, extReportBoundSQL, schemas, names, lsns, bnds)
+		} else if err == nil {
 			_, err = conn.Exec(rctx, extReportSQL, schemas, names, lsns)
 		}
 		cancel()
@@ -811,7 +914,7 @@ func (e *extLink) run(ctx context.Context) {
 			e.log.Info("reporting applied LSNs to the local PostgreSQL again")
 			lastErr = ""
 		}
-		last, sentAt = now, time.Now()
+		last, lastBound, sentAt = now, bounds, time.Now()
 		// What the metric shows: a starting or pending table is 0 (not readable yet), as it was.
 		shown := make(map[string]string, len(now))
 		for q, lsn := range now {

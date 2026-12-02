@@ -78,6 +78,8 @@ SELECT h.b, g.b FROM qt.h h JOIN qt.g g ON g.id = h.id ORDER BY h.id;
 RESET quicksilver.max_lag;
 SELECT quicksilver.report_applied_lsn('qt.g', pg_current_wal_insert_lsn() + 100000000);
 SELECT quicksilver.report_applied_lsn('qt.h', pg_current_wal_insert_lsn());
+-- the report with the last change to the table: accepted; on a standby it is what lets a statement past the position route (validate/real/fresh_position.py)
+SELECT quicksilver.report_applied_lsn('qt.h', pg_current_wal_insert_lsn(), '0/1');
 INSERT INTO qt.filler VALUES ('one more record');     -- the node moves on, by a few bytes
 SELECT b, count(*) FROM qt.h GROUP BY b;
 :last

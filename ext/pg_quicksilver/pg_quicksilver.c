@@ -287,6 +287,14 @@ typedef struct QsLsnEntry
 {
 	QsLsnKey	key;
 	XLogRecPtr	lsn;
+	/*
+	 * The last commit that changed this table's mirror, at or before lsn: the mirror
+	 * holds the table as of lsn, and no change to the table lies in (last, lsn]
+	 * (quicksilver.report_applied_lsn's third argument, docs/40 "Starting" and
+	 * qs_fresh_at). Invalid when the report did not say (the two-argument form), in
+	 * which case the mirror vouches for exactly lsn.
+	 */
+	XLogRecPtr	last;
 	TimestampTz at;
 	/*
 	 * The role and timeline the node had when this LSN was reported. A report
@@ -680,6 +688,7 @@ typedef struct QsPin
 {
 	Oid			heap;
 	XLogRecPtr	lsn;
+	XLogRecPtr	last;			/* see QsLsnEntry.last */
 } QsPin;
 static bool qs_xact_pinned = false;
 static int	qs_npins = 0;
@@ -738,6 +747,7 @@ void		_PG_init(void);
 
 PG_FUNCTION_INFO_V1(qs_changed);
 PG_FUNCTION_INFO_V1(qs_report_applied_lsn);
+PG_FUNCTION_INFO_V1(qs_report_applied_lsn_last);
 PG_FUNCTION_INFO_V1(qs_report_starting);
 PG_FUNCTION_INFO_V1(qs_report_join_complete);
 PG_FUNCTION_INFO_V1(qs_mirror_status);
@@ -5029,7 +5039,7 @@ qs_starting_now(const QsLsnEntry *e)
 }
 
 static XLogRecPtr
-qs_reported_lsn(Oid relid, bool *blocked, bool *unvouched, bool *starting)
+qs_reported_lsn(Oid relid, bool *blocked, bool *unvouched, bool *starting, XLogRecPtr *last)
 {
 	QsLsnKey	key;
 	QsLsnEntry *e;
@@ -5038,6 +5048,7 @@ qs_reported_lsn(Oid relid, bool *blocked, bool *unvouched, bool *starting)
 	*blocked = false;
 	*unvouched = false;
 	*starting = false;
+	*last = InvalidXLogRecPtr;
 	if (!qs_shared)
 		return lsn;
 	memset(&key, 0, sizeof(key));
@@ -5048,6 +5059,7 @@ qs_reported_lsn(Oid relid, bool *blocked, bool *unvouched, bool *starting)
 	if (e)
 	{
 		lsn = e->lsn;
+		*last = e->last;
 		/*
 		 * 0/0 was reported: whoever writes the mirror on this node says not to read
 		 * it. A starting mark that has run out is the same thing: nothing has
@@ -5082,13 +5094,14 @@ qs_current_lsn(void)
  * once inside the freshness check).
  */
 static XLogRecPtr
-qs_applied_at(QsMirror *m, QsApplied *st)
+qs_applied_at(QsMirror *m, QsApplied *st, XLogRecPtr *last)
 {
 	bool		blocked;
 	bool		unvouched;
 	bool		starting;
 	XLogRecPtr	r;
 
+	*last = InvalidXLogRecPtr;
 	if (qs_xact_pinned)
 	{
 		int			i;
@@ -5103,12 +5116,13 @@ qs_applied_at(QsMirror *m, QsApplied *st)
 			if (qs_pins[i].heap == m->heap)
 			{
 				*st = qs_pins[i].lsn == InvalidXLogRecPtr ? QS_APPLIED_UNPINNED : QS_APPLIED_OK;
+				*last = qs_pins[i].last;
 				return qs_pins[i].lsn;
 			}
 		*st = QS_APPLIED_UNPINNED;	/* registered after this transaction's snapshot was fixed */
 		return InvalidXLogRecPtr;
 	}
-	r = qs_reported_lsn(m->heap, &blocked, &unvouched, &starting);
+	r = qs_reported_lsn(m->heap, &blocked, &unvouched, &starting, last);
 
 	/*
 	 * A report made in another role or timeline is not this node's answer, and
@@ -5148,7 +5162,15 @@ qs_applied_at(QsMirror *m, QsApplied *st)
 		*st = r == InvalidXLogRecPtr ? QS_APPLIED_NONE : QS_APPLIED_OK;
 		return r;
 	}
-	r = Max(r, m->table_lsn);
+	/*
+	 * The registry's durable copy can be ahead of the report. What it vouches for is
+	 * not the report's last change, so the report's bound does not stand for it.
+	 */
+	if (m->table_lsn > r)
+	{
+		r = m->table_lsn;
+		*last = InvalidXLogRecPtr;
+	}
 	*st = r == InvalidXLogRecPtr ? QS_APPLIED_NONE : QS_APPLIED_OK;
 	return r;
 }
@@ -5180,7 +5202,7 @@ qs_stale_reason(char *why, size_t whylen, QsApplied st)
  * whatever the bound says), so the bound below only ever sees a vouched LSN.
  */
 static bool
-qs_fresh_at(QsMirror *m, XLogRecPtr applied, QsApplied st, XLogRecPtr now, char *why, size_t whylen)
+qs_fresh_at(QsMirror *m, XLogRecPtr applied, XLogRecPtr last, QsApplied st, XLogRecPtr now, char *why, size_t whylen)
 {
 	int64		bound = m->max_lag >= 0 ? m->max_lag : (int64) qs_max_lag_kb * 1024;
 
@@ -5223,10 +5245,21 @@ qs_fresh_at(QsMirror *m, XLogRecPtr applied, QsApplied st, XLogRecPtr now, char 
 	 * `now` is the insert position, and a report vouched for it (the regression
 	 * harness, validate/real/primary_report.sh) is not a claim about replay.
 	 */
-	if (RecoveryInProgress() && applied > now)
+	/*
+	 * Past this statement's position the mirror holds commits the statement cannot see,
+	 * unless none of them changes this table: the report says where the table's last
+	 * change is (`last`), and a mirror whose last change for the table is at or before
+	 * the position holds exactly the table as the statement sees it. A report without
+	 * `last` vouches for exactly `applied` (the rule before the third argument existed).
+	 */
+	if (RecoveryInProgress() && applied > now && (last == InvalidXLogRecPtr || last > now))
 	{
-		snprintf(why, whylen, "%s: mirror is at %X/%X, past what this node has replayed (%X/%X): this statement reads the heap",
-				 m->heapname, LSN_FORMAT_ARGS(applied), LSN_FORMAT_ARGS(now));
+		if (last == InvalidXLogRecPtr)
+			snprintf(why, whylen, "%s: mirror is at %X/%X, past what this node has replayed (%X/%X): this statement reads the heap",
+					 m->heapname, LSN_FORMAT_ARGS(applied), LSN_FORMAT_ARGS(now));
+		else
+			snprintf(why, whylen, "%s: mirror is at %X/%X, and its last change to the table is at %X/%X, past what this node has replayed (%X/%X): this statement reads the heap",
+					 m->heapname, LSN_FORMAT_ARGS(applied), LSN_FORMAT_ARGS(last), LSN_FORMAT_ARGS(now));
 		return false;
 	}
 	if (qs_min_applied_lsn != InvalidXLogRecPtr && applied < qs_min_applied_lsn)
@@ -5273,6 +5306,7 @@ qs_pin(void)
 	while ((m = hash_seq_search(&seq)) != NULL)
 	{
 		QsApplied	st;
+		XLogRecPtr	last;
 
 		if (n >= qs_pins_cap)
 		{
@@ -5280,7 +5314,8 @@ qs_pin(void)
 			break;
 		}
 		qs_pins[n].heap = m->heap;
-		qs_pins[n].lsn = qs_applied_at(m, &st);	/* live: not pinned yet */
+		qs_pins[n].lsn = qs_applied_at(m, &st, &last);	/* live: not pinned yet */
+		qs_pins[n].last = last;
 		n++;
 	}
 	qs_npins = n;
@@ -5457,9 +5492,10 @@ qs_gate(List *heaps, XLogRecPtr now, bool reload, bool may_wait, double cost, ch
 			else
 			{
 				QsApplied	st;
-				XLogRecPtr	applied = qs_applied_at(m, &st);
+				XLogRecPtr	last;
+				XLogRecPtr	applied = qs_applied_at(m, &st, &last);
 
-				if (!qs_fresh_at(m, applied, st, now, why, whylen))
+				if (!qs_fresh_at(m, applied, last, st, now, why, whylen))
 				{
 					state = qs_stale_reason(why, whylen, st);
 					/*
@@ -7931,9 +7967,10 @@ qs_decide(Query *orig, PlannedStmt *heap, const char *query_string, int cursorOp
 		{
 			QsMirror   *wm = (QsMirror *) lfirst(lc);
 			QsApplied	st;
-			XLogRecPtr	applied = qs_applied_at(wm, &st);
+			XLogRecPtr	last;
+			XLogRecPtr	applied = qs_applied_at(wm, &st, &last);
 
-			if (!qs_fresh_at(wm, applied, st, now, detail, sizeof(detail)))
+			if (!qs_fresh_at(wm, applied, last, st, now, detail, sizeof(detail)))
 				QS_HEAP(qs_stale_reason(detail, sizeof(detail), st), detail, NIL);
 		}
 	}
@@ -8613,6 +8650,30 @@ qs_report_applied_lsn(PG_FUNCTION_ARGS)
 }
 
 /*
+ * quicksilver.report_applied_lsn(heap, lsn, last_change): as above, and the mirror is the
+ * table as of lsn with no change to it in (last_change, lsn]. The sidecar sends the
+ * two in one call so that a statement never reads one of them from a newer report
+ * than the other.
+ */
+Datum
+qs_report_applied_lsn_last(PG_FUNCTION_ARGS)
+{
+	Datum		result = (Datum) 0;
+
+	qs_in_ext++;
+	PG_TRY();
+	{
+		result = qs_report_impl(fcinfo, false);
+	}
+	PG_FINALLY();
+	{
+		qs_in_ext--;
+	}
+	PG_END_TRY();
+	return result;
+}
+
+/*
  * quicksilver.report_starting(heap): this node's sidecar has started and will report
  * for the table, but has not yet (docs/40, "Starting"). The entry has no LSN, so nothing
  * is read; a statement may wait for the report, for QS_STARTING_WINDOW_MS. Only the
@@ -8642,6 +8703,7 @@ qs_report_impl(PG_FUNCTION_ARGS, bool starting)
 {
 	Oid			relid = PG_GETARG_OID(0);
 	XLogRecPtr	lsn = starting ? InvalidXLogRecPtr : PG_GETARG_LSN(1);
+	XLogRecPtr	last = (!starting && PG_NARGS() >= 3) ? PG_GETARG_LSN(2) : InvalidXLogRecPtr;
 	QsLsnKey	key;
 	QsLsnEntry *e;
 	bool		found;
@@ -8677,6 +8739,7 @@ qs_report_impl(PG_FUNCTION_ARGS, bool starting)
 	if (e)
 	{
 		e->lsn = lsn;			/* the reporter knows; it may go backwards after a rebuild */
+		e->last = last;
 		e->starting = starting;
 		e->at = GetCurrentTimestamp();
 		e->in_recovery = RecoveryInProgress();
@@ -8693,6 +8756,7 @@ qs_report_impl(PG_FUNCTION_ARGS, bool starting)
 		if (e)
 		{
 			e->lsn = lsn;
+			e->last = last;
 			e->starting = starting;
 			e->at = GetCurrentTimestamp();
 			e->in_recovery = RecoveryInProgress();
@@ -8793,9 +8857,10 @@ qs_mirror_status_impl(PG_FUNCTION_ARGS)
 		Datum		values[9];
 		bool		nulls[9] = {0};
 		QsApplied	st;
-		XLogRecPtr	applied = qs_applied_at(m, &st);	/* the one read: applied and fresh agree */
+		XLogRecPtr	last;
+		XLogRecPtr	applied = qs_applied_at(m, &st, &last);	/* the one read: applied and fresh agree */
 		char		why[QS_DETAIL_LEN] = "";
-		bool		fresh = qs_fresh_at(m, applied, st, now, why, sizeof(why));
+		bool		fresh = qs_fresh_at(m, applied, last, st, now, why, sizeof(why));
 		StringInfoData cols;
 		int			i;
 

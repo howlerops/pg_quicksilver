@@ -54,7 +54,7 @@ JOIN = ("SELECT o.name, count(*), sum(l.qty), count(l.note) "
         "FROM public.cpd_line l JOIN public.cpd_owner o ON o.id = l.owner GROUP BY o.name")
 AGG = "SELECT count(*), sum(qty), count(DISTINCT owner), count(note) FROM public.cpd_line"
 
-stats, errors, failures = {}, [], []
+stats, errors, failures, waits = {}, [], [], []
 lock = threading.Lock()
 stop = threading.Event()
 
@@ -225,6 +225,20 @@ def routed_equals_heap(label):
         # the plan the routed statement gets (joinburst.py takes it the same way)
         plan = "\n".join(r[0] for r in s.execute("EXPLAIN (COSTS OFF) " + q).fetchall())
         rewritten = "Join keys:" in plan
+        # The companions are used only for a column this node reports complete, and that is
+        # reported once the manifest carrying it is published (docs/40, "Join keys"). A routed
+        # join that comes first, after the sidecar starts or after the domain turned incomplete,
+        # runs on the mirror's own uuid columns: the same answer, a plainer plan. So the rewrite
+        # is awaited here, and the wait is recorded; the answer was checked above, without waiting.
+        if side == "mirror" and q == JOIN and not rewritten:
+            t_wait = time.time()
+            while not rewritten and time.time() - t_wait < 60:
+                time.sleep(0.5)
+                plan = "\n".join(r[0] for r in s.execute("EXPLAIN (COSTS OFF) " + q).fetchall())
+                rewritten = "Join keys:" in plan
+            print(f"   [{label}] the routed plan had no companions; {'rewritten' if rewritten else 'NOT rewritten'} "
+                  f"after {time.time() - t_wait:.1f}s (the companions are reported once published)")
+            waits.append(time.time() - t_wait)
         # an unordered result: compared as sorted rows (the join has no ORDER BY,
         # which the router does not take)
         key = lambda rows: sorted(repr(r) for r in rows)  # noqa: E731

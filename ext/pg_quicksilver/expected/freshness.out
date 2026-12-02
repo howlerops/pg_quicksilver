@@ -223,6 +223,13 @@ SELECT quicksilver.report_applied_lsn('qt.h', pg_current_wal_insert_lsn());
  
 (1 row)
 
+-- the report with the last change to the table: accepted; on a standby it is what lets a statement past the position route (validate/real/fresh_position.py)
+SELECT quicksilver.report_applied_lsn('qt.h', pg_current_wal_insert_lsn(), '0/1');
+ report_applied_lsn 
+--------------------
+ 
+(1 row)
+
 INSERT INTO qt.filler VALUES ('one more record');     -- the node moves on, by a few bytes
 SELECT b, count(*) FROM qt.h GROUP BY b;
   b   | count 

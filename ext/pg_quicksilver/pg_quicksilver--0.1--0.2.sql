@@ -7,7 +7,7 @@
 -- did not change between the releases:
 --   A  the first release (commit cc6a744): 410 allowlist rows, no sidecar_claims table
 --   B  the second release (commit 1f20391): the same 410 rows, plus sidecar_claims,
---      quicksilver.duck_recycles() and quicksilver.decision_work() (no report_starting: 0.2 adds it)
+--      quicksilver.duck_recycles() and quicksilver.decision_work() (no report_starting and no three-argument report_applied_lsn: 0.2 adds them)
 --   C  the last release, and any database created from the current 0.1 script: B's
 --      objects, and 825 rows: the 410 of A and the 415 that 0.2 adds, whose kind list
 --      also admits 'timezone_date'
@@ -1387,3 +1387,16 @@ CREATE OR REPLACE FUNCTION quicksilver.registry_row_fresh() RETURNS trigger
     LANGUAGE plpgsql AS $$ BEGIN NEW.applied_lsn := NULL; RETURN NEW; END $$;
 CREATE OR REPLACE TRIGGER mirrors_fresh BEFORE INSERT ON quicksilver.mirrors
     FOR EACH ROW EXECUTE FUNCTION quicksilver.registry_row_fresh();
+
+-- report_applied_lsn(regclass, pg_lsn, pg_lsn) is new in 0.2 (docs/40, "Starting"): the
+-- last commit that changed the table at or before the reported position. Closed to PUBLIC
+-- like the two-argument form, and created only when this script creates it.
+DO $upgrade$
+BEGIN
+    IF to_regprocedure('quicksilver.report_applied_lsn(regclass,pg_lsn,pg_lsn)') IS NULL THEN
+        CREATE FUNCTION quicksilver.report_applied_lsn(heap regclass, lsn pg_lsn, last_change pg_lsn) RETURNS void
+            AS 'MODULE_PATHNAME', 'qs_report_applied_lsn_last' LANGUAGE C STRICT;
+        REVOKE ALL ON FUNCTION quicksilver.report_applied_lsn(regclass, pg_lsn, pg_lsn) FROM PUBLIC;
+    END IF;
+END
+$upgrade$;

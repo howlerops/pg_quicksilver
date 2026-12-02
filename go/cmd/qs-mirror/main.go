@@ -1311,6 +1311,10 @@ func pump(
 				continue
 			}
 			stats, err := t.Apply(head)
+			// What this table's mirror now holds of head (extension.go lastChanges): the
+			// bound a report of this table carries. Before anything is confirmed or the
+			// applied position moves past head.
+			ext.appliedTo(t.Qualified, head)
 			if err != nil {
 				// Either this table cannot continue — it is halted, durably,
 				// and the others apply this same batch — or the process cannot.

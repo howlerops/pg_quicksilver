@@ -176,6 +176,13 @@ $$;
 CREATE FUNCTION quicksilver.report_applied_lsn(heap regclass, lsn pg_lsn) RETURNS void
     AS 'MODULE_PATHNAME', 'qs_report_applied_lsn' LANGUAGE C STRICT;
 
+-- The same report with the last commit that changed the table at or before lsn
+-- (docs/40, "Starting"): a statement past lsn may read the mirror when no change to
+-- the table lies after the statement's position. Two-argument reports say nothing
+-- about that, and are read as exact (lsn only).
+CREATE FUNCTION quicksilver.report_applied_lsn(heap regclass, lsn pg_lsn, last_change pg_lsn) RETURNS void
+    AS 'MODULE_PATHNAME', 'qs_report_applied_lsn_last' LANGUAGE C STRICT;
+
 -- The join domain columns this node reads complete (docs/40, "Join keys"): shared memory,
 -- like report_applied_lsn, and the same privilege. complete = false is always safe.
 CREATE FUNCTION quicksilver.report_join_complete(heap regclass, column_name name, complete boolean) RETURNS void
@@ -259,7 +266,8 @@ $$;
 GRANT USAGE ON SCHEMA quicksilver TO PUBLIC;
 REVOKE ALL ON FUNCTION quicksilver.prune() FROM PUBLIC;
 REVOKE ALL ON FUNCTION quicksilver.register_mirror(regclass, regclass, bigint),
-    quicksilver.report_applied_lsn(regclass, pg_lsn), quicksilver.report_starting(regclass),
+    quicksilver.report_applied_lsn(regclass, pg_lsn), quicksilver.report_applied_lsn(regclass, pg_lsn, pg_lsn),
+    quicksilver.report_starting(regclass),
     quicksilver.report_join_complete(regclass, name, boolean), quicksilver.reset(),
     quicksilver.attach_lakes() FROM PUBLIC;
 

@@ -975,7 +975,10 @@ hook and nowhere else:
    early. Past `R` the mirror has committed something this statement cannot see
    (the sidecar holds commits back until the standby has replayed them, but a
    statement that started before a replay step may still find the mirror one),
-   so waiting cannot help: the statement goes to the heap at once.
+   so waiting cannot help. Since 2026-12-02 the report also says where the table's
+   last change is: a mirror past `R` whose last change to this table is at or
+   before `R` is the table as the statement sees it, and is routed ("Starting").
+   Otherwise the statement goes to the heap at once.
 3. The bound is `max(quicksilver.freshness_wait, min(cost x ms_per_cost_unit x
    freshness_wait_fraction, freshness_wait_max))`, where cost is the heap plan's
    total cost. With the defaults a heap plan of cost 10,000 waits at most 5 ms,
@@ -1587,7 +1590,10 @@ columns of two different mirrored relations of the same query level, both in
 one domain, in a join condition or as an AND-ed WHERE conjunct, including
 inside a FROM subquery (each level has its own range table). Not rewritten:
 sublinks (IN, EXISTS), a cast on either side, any other operator, a column
-outside the domain, a column this node does not report complete. The GUC
+outside the domain, a column this node does not report complete. That report
+follows the manifest, so a routed join just after a sidecar start or a rebuild
+can run before it and is answered on the plain columns: the same answer, a
+plainer plan (`validate/real/cpdomain.py` waits for the rewrite). The GUC
 `quicksilver.join_domains = off` disables the rewrite; EXPLAIN shows
 `Join keys: N rewritten to companions` when N > 0.
 
@@ -2063,15 +2069,33 @@ mark from before its promotion; a halted table and a table with no sidecar are a
 from the heap at once, as before. The blanking is one statement for all tables: two left a
 0/0 window that ended a waiting statement.
 
-This is not complete. `validate/real/freshness.py`'s start check passed in 4 of 6 runs.
-In the others the statement did wait, and then the mirror reported a position a few
-kilobytes *past* the one the statement needed, because WAL was written after the
-statement was planned (some of it by the sidecar's own start), and the heap answered:
-"past what this node has replayed". A waiting statement is routable only if the mirror
-stops exactly at its position. Removing that needs the sidecar to report, per table, the
-position of that table's last applied change, so that a report past R is still exact when
-none of the table's changes lies after R. That is a change to the report, and it is not
-made.
+That was not enough on its own. The statement did wait, and then the mirror reported a
+position past the one it needed, because WAL that has nothing to do with the table was
+written after the statement was planned (the sidecar's own start, a claim heartbeat, a
+running-transactions record, a vacuum of another table), and the heap answered: "past
+what this node has replayed". A statement was routable only if the mirror stopped
+exactly at its position, which is luck: 2 of 31 runs of the start check failed.
+
+The report now has a third argument (2026-12-02): `quicksilver.report_applied_lsn(heap,
+lsn, last_change)`, the end of the last applied transaction that changed the table. The
+mirror is the table as of `lsn` and nothing changed it in `(last_change, lsn]`, so with
+`last_change <= R <= lsn` it is the table as of `R`. The rule stays strict: a bound past
+`R` goes to the heap, a report without a bound (the two-argument form, an older
+sidecar) vouches for exactly its position, and a registry position ahead of the report
+clears the bound. In the sidecar the bound starts at the table's published position at
+its first report in the process, because what changed it before is not known, and both
+values go in one statement. A sidecar on an extension without the function reports as
+before. `validate/real/fresh_position.py`: 2 of 3 rounds answered by the heap before, 3
+of 3 routed after; `freshness.py` 20 of 20; `strict_order.py` 180 s with no violation.
+
+The script's `max_lag` step was wrong on its own account: it assumed one write leaves a
+small gap, and a vacuum after an earlier bulk update put 1.4 MB of WAL between the report
+and replay. It now reads the gap and expects the answer that follows from it.
+
+Not examined: a commit replayed after a statement's snapshot is taken and before its
+position is read is in a mirror at that position and not in the snapshot; and the lake
+read of a kept plan could see a manifest published after its check. Neither is new and
+neither was shown to happen.
 
 A restart also no longer writes to the primary when it has nothing to say: the DDL
 capture function is rewritten only if it differs, and a claim younger than two heartbeats
@@ -2202,7 +2226,7 @@ leaves the janitor eleven missed refreshes of margin: about 78 KB an hour became
 
 ### Still open
 
-- The exact-position rule for a waiting statement, above.
+- The two unexamined orderings at the end of "Starting".
 - Slow ticks under sustained writes.
 - `synchronized_standby_slots` is not set or checked by the plugin; the sidecar now warns
   when it is empty and docs/16 lists it. A synced failover slot does survive a promotion
