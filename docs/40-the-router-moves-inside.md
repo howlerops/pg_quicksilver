@@ -2188,8 +2188,13 @@ on a connection that stays open is covered by a unit test only.
 
 Dump and restore (fixed 2026-12-01). A dump carried every allowlist row, `CREATE
 EXTENSION` seeded the shipped ones again, and the restore failed on the first duplicate,
-losing the operator's rows. A dump now carries only rows whose key is not shipped
-(`quicksilver.allowlist_shipped`). A restored registry row also carried its
+losing the operator's rows. A dump now carries the operator's changes
+(`quicksilver.allowlist_override`: rows that differ from their shipped form, and the
+operator's own) and the shipped keys the operator deleted
+(`quicksilver.allowlist_deleted`); the restore applies them to the seed. A first
+version dumped only non-shipped keys, so a row deleted as unsafe came back and a changed
+row reverted. A restore that skips triggers applies nothing, so the load refuses those
+rows and reports them until `quicksilver.allowlist_reapply()` runs (docs/16). A restored registry row also carried its
 `applied_lsn` from the other cluster, which a standby takes as a floor; an inserted row
 now starts with none, and the restored node answers from the heap until a sidecar
 reports.
@@ -2251,9 +2256,12 @@ leaves the janitor eleven missed refreshes of margin: about 78 KB an hour became
   and skip the new primary's first writes; the sidecar now checks its position against
   the server's timeline history on every resume and re-snapshots instead (docs/15, "The
   same case with the sidecar").
-- A shipped allowlist row that an operator deleted comes back after a dump and restore
-  (the deletion is not in the dump). `quicksilver.ddl_log` in a dump was not examined,
-  and no test restores `quicksilver.lakes`.
+- A restore that skipped the allowlist's triggers is refused, not repaired: its rows are
+  not loaded until `quicksilver.allowlist_reapply()` runs, and a session that had
+  already loaded the allowlist keeps its decisions until the next change to it.
+  `quicksilver.ddl_log` in a dump was not examined, and no test restores
+  `quicksilver.lakes`. A 0.2 database made from an unreleased commit of this branch
+  (key-only `allowlist_shipped`) is not converted: recreate it.
 - The plugin cannot report the SQL version: it never connects to PostgreSQL.
 - Everything under "Not done" in the section above that is not listed here as closed.
 

@@ -127,19 +127,46 @@ CREATE TABLE quicksilver.allowlist (
 REVOKE ALL ON quicksilver.mirrors, quicksilver.allowlist, quicksilver.lakes FROM PUBLIC;
 SELECT pg_catalog.pg_extension_config_dump('quicksilver.lakes', '');
 SELECT pg_catalog.pg_extension_config_dump('quicksilver.mirrors', '');
--- The allowlist is configuration, so pg_dump carries its rows. But CREATE EXTENSION seeds the
--- shipped rows again when a dump is restored, so a dump must carry only the operator's rows:
--- those whose key is not shipped. allowlist_shipped lists the keys this release seeds (filled at
--- the end of this script). Without the condition a restore fails on the first shipped row
--- (duplicate key), and the operator's rows are lost with it (validate/upgrade/skew_test.py case 3).
+-- The allowlist is configuration, but a dump must not copy the seed: CREATE EXTENSION seeds the
+-- shipped rows again when the dump is restored. So a dump carries what the operator changed, in two
+-- tables, and nothing else (validate/upgrade/skew_test.py case 3):
+--   allowlist_override  every row that differs from its shipped form: a shipped key whose row differs
+--                       (by md5 in allowlist_shipped), and a key this release does not ship. The
+--                       triggers below keep it.
+--   allowlist_deleted   the shipped keys the operator deleted. The triggers below keep it.
+-- The allowlist itself is dumped with a condition that selects no row. A restore applies
+-- allowlist_override to the freshly seeded database through an UPDATE of the seeded row of its key
+-- (allowlist_override_restore), and deletes the keys of allowlist_deleted again
+-- (allowlist_deleted_restore). Nothing intercepts an INSERT on allowlist, so an operator's
+-- ON CONFLICT on a shipped key means what it always did. The seed of the release being restored
+-- into stays as it is: a shipped row the operator did not touch takes that release's shipped form.
 CREATE TABLE quicksilver.allowlist_shipped (
+    kind         text NOT NULL,
+    ident        text NOT NULL,
+    shipped_md5  text NOT NULL,   -- md5 of (collation_rule, volatility, options, verified_by, note) as seeded
+    PRIMARY KEY (kind, ident)
+);
+REVOKE ALL ON quicksilver.allowlist_shipped FROM PUBLIC;
+CREATE TABLE quicksilver.allowlist_override (
+    kind            text NOT NULL,
+    ident           text NOT NULL,
+    collation_rule  text NOT NULL,
+    volatility      text NOT NULL,
+    options         text[] NOT NULL,
+    verified_by     text NOT NULL,
+    note            text,
+    PRIMARY KEY (kind, ident)
+);
+REVOKE ALL ON quicksilver.allowlist_override FROM PUBLIC;
+CREATE TABLE quicksilver.allowlist_deleted (
     kind   text NOT NULL,
     ident  text NOT NULL,
     PRIMARY KEY (kind, ident)
 );
-REVOKE ALL ON quicksilver.allowlist_shipped FROM PUBLIC;
-SELECT pg_catalog.pg_extension_config_dump('quicksilver.allowlist',
-    'WHERE NOT EXISTS (SELECT 1 FROM quicksilver.allowlist_shipped s WHERE s.kind = allowlist.kind AND s.ident = allowlist.ident)');
+REVOKE ALL ON quicksilver.allowlist_deleted FROM PUBLIC;
+SELECT pg_catalog.pg_extension_config_dump('quicksilver.allowlist', 'WHERE false');
+SELECT pg_catalog.pg_extension_config_dump('quicksilver.allowlist_override', '');
+SELECT pg_catalog.pg_extension_config_dump('quicksilver.allowlist_deleted', '');
 
 CREATE FUNCTION quicksilver._changed() RETURNS trigger
     AS 'MODULE_PATHNAME', 'qs_changed' LANGUAGE C;
@@ -1142,6 +1169,119 @@ SELECT pg_catalog.pg_extension_config_dump('quicksilver.join_domains', '');
 CREATE TRIGGER join_domains_changed AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON quicksilver.join_domains
     FOR EACH STATEMENT EXECUTE FUNCTION quicksilver._changed();
 
--- The keys this release seeds, as they are after the seed above (see allowlist_shipped).
-INSERT INTO quicksilver.allowlist_shipped (kind, ident)
-SELECT kind, ident FROM quicksilver.allowlist;
+-- The keys and the shipped form of the rows this release seeds, as they are after the seed above
+-- (see allowlist_shipped).
+INSERT INTO quicksilver.allowlist_shipped (kind, ident, shipped_md5)
+SELECT kind, ident, md5(row(collation_rule, volatility, options, verified_by, note)::text)
+FROM quicksilver.allowlist;
+
+-- allowlist_override and allowlist_deleted (see allowlist_shipped above) are kept by the triggers
+-- below. They are created after the seed and its shipped keys, so the seed does not enter them.
+CREATE FUNCTION quicksilver.allowlist_overrides() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'TRUNCATE' THEN
+        DELETE FROM quicksilver.allowlist_override;
+        RETURN NULL;
+    END IF;
+    IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND (OLD.kind, OLD.ident) IS DISTINCT FROM (NEW.kind, NEW.ident)) THEN
+        DELETE FROM quicksilver.allowlist_override o WHERE o.kind = OLD.kind AND o.ident = OLD.ident;
+    END IF;
+    IF TG_OP = 'INSERT' OR TG_OP = 'UPDATE' THEN
+        IF EXISTS (SELECT 1 FROM quicksilver.allowlist_shipped s
+                   WHERE s.kind = NEW.kind AND s.ident = NEW.ident
+                     AND s.shipped_md5 = md5(row(NEW.collation_rule, NEW.volatility, NEW.options, NEW.verified_by, NEW.note)::text)) THEN
+            DELETE FROM quicksilver.allowlist_override o WHERE o.kind = NEW.kind AND o.ident = NEW.ident;
+        ELSE
+            INSERT INTO quicksilver.allowlist_override (kind, ident, collation_rule, volatility, options, verified_by, note)
+            VALUES (NEW.kind, NEW.ident, NEW.collation_rule, NEW.volatility, NEW.options, NEW.verified_by, NEW.note)
+            ON CONFLICT (kind, ident) DO UPDATE SET collation_rule = EXCLUDED.collation_rule,
+                volatility = EXCLUDED.volatility, options = EXCLUDED.options,
+                verified_by = EXCLUDED.verified_by, note = EXCLUDED.note;
+        END IF;
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER allowlist_overrides_row AFTER INSERT OR UPDATE OR DELETE ON quicksilver.allowlist
+    FOR EACH ROW EXECUTE FUNCTION quicksilver.allowlist_overrides();
+CREATE TRIGGER allowlist_overrides_truncate AFTER TRUNCATE ON quicksilver.allowlist
+    FOR EACH STATEMENT EXECUTE FUNCTION quicksilver.allowlist_overrides();
+
+-- A restored override is written to the allowlist: an UPDATE of the seeded row of its key, or an
+-- ordinary insert of a key that is not seeded. The statement fires allowlist_changed as any other.
+CREATE FUNCTION quicksilver.allowlist_override_restore() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, volatility, options, verified_by, note)
+    VALUES (NEW.kind, NEW.ident, NEW.collation_rule, NEW.volatility, NEW.options, NEW.verified_by, NEW.note)
+    ON CONFLICT (kind, ident) DO UPDATE SET collation_rule = EXCLUDED.collation_rule,
+        volatility = EXCLUDED.volatility, options = EXCLUDED.options,
+        verified_by = EXCLUDED.verified_by, note = EXCLUDED.note;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER allowlist_override_restore AFTER INSERT ON quicksilver.allowlist_override
+    FOR EACH ROW EXECUTE FUNCTION quicksilver.allowlist_override_restore();
+
+-- allowlist_deleted records a shipped key the allowlist no longer holds, and forgets a key that is
+-- inserted again. A TRUNCATE deletes every shipped key.
+CREATE FUNCTION quicksilver.allowlist_deletions() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'TRUNCATE' THEN
+        INSERT INTO quicksilver.allowlist_deleted (kind, ident)
+        SELECT s.kind, s.ident FROM quicksilver.allowlist_shipped s
+        ON CONFLICT DO NOTHING;
+        RETURN NULL;
+    END IF;
+    IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND (OLD.kind, OLD.ident) IS DISTINCT FROM (NEW.kind, NEW.ident)) THEN
+        INSERT INTO quicksilver.allowlist_deleted (kind, ident)
+        SELECT OLD.kind, OLD.ident
+        WHERE EXISTS (SELECT 1 FROM quicksilver.allowlist_shipped s WHERE s.kind = OLD.kind AND s.ident = OLD.ident)
+        ON CONFLICT DO NOTHING;
+    END IF;
+    IF TG_OP = 'INSERT' OR TG_OP = 'UPDATE' THEN
+        DELETE FROM quicksilver.allowlist_deleted d WHERE d.kind = NEW.kind AND d.ident = NEW.ident;
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER allowlist_deletions_row AFTER INSERT OR UPDATE OF kind, ident OR DELETE ON quicksilver.allowlist
+    FOR EACH ROW EXECUTE FUNCTION quicksilver.allowlist_deletions();
+CREATE TRIGGER allowlist_deletions_truncate AFTER TRUNCATE ON quicksilver.allowlist
+    FOR EACH STATEMENT EXECUTE FUNCTION quicksilver.allowlist_deletions();
+
+-- A restored deletion deletes the seeded row again. Deleting a row that is not there does nothing.
+CREATE FUNCTION quicksilver.allowlist_deleted_restore() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM quicksilver.allowlist a WHERE a.kind = NEW.kind AND a.ident = NEW.ident;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER allowlist_deleted_restore AFTER INSERT ON quicksilver.allowlist_deleted
+    FOR EACH ROW EXECUTE FUNCTION quicksilver.allowlist_deleted_restore();
+
+-- The operator's changes are part of the allowlist: a change to either table invalidates the loaded
+-- allowlist, as a change to allowlist does (quicksilver._changed), and a load that finds them unapplied
+-- refuses what they name (qs_load_allowlist in pg_quicksilver.c).
+CREATE TRIGGER allowlist_override_changed AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON quicksilver.allowlist_override
+    FOR EACH STATEMENT EXECUTE FUNCTION quicksilver._changed();
+CREATE TRIGGER allowlist_deleted_changed AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON quicksilver.allowlist_deleted
+    FOR EACH STATEMENT EXECUTE FUNCTION quicksilver._changed();
+
+-- Applies the operator's changes to allowlist: each row of allowlist_override is written to it (an UPDATE
+-- of the seeded row of its key, or an insert), then each key of allowlist_deleted is deleted. The deletions
+-- come last, so a key in both stays deleted. This is the repair for a restore that skipped its triggers
+-- (pg_restore --disable-triggers, session_replication_role = replica): the load names it, and says so.
+-- Closed to PUBLIC, as the rest of the registry's administrative functions are.
+CREATE FUNCTION quicksilver.allowlist_reapply() RETURNS void
+    LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, volatility, options, verified_by, note)
+    SELECT o.kind, o.ident, o.collation_rule, o.volatility, o.options, o.verified_by, o.note
+    FROM quicksilver.allowlist_override o
+    ON CONFLICT (kind, ident) DO UPDATE SET collation_rule = EXCLUDED.collation_rule,
+        volatility = EXCLUDED.volatility, options = EXCLUDED.options,
+        verified_by = EXCLUDED.verified_by, note = EXCLUDED.note;
+    DELETE FROM quicksilver.allowlist a USING quicksilver.allowlist_deleted d
+     WHERE a.kind = d.kind AND a.ident = d.ident;
+END $$;
+REVOKE ALL ON FUNCTION quicksilver.allowlist_reapply() FROM PUBLIC;

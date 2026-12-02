@@ -543,6 +543,13 @@ static Oid	qs_lakes_relid = InvalidOid;
  * without the table has no join rewrites.
  */
 static Oid	qs_joins_relid = InvalidOid;
+
+/*
+ * quicksilver.allowlist_override and allowlist_deleted: the operator's changes to the allowlist (see
+ * qs_fix_load below). Optional, as join_domains is: an extension without them has none to apply.
+ */
+static Oid	qs_allowover_relid = InvalidOid;
+static Oid	qs_deleted_relid = InvalidOid;
 static List *qs_join_rows = NIL;	/* QsJoinRow, in qs_cache_cxt */
 static bool qs_join_domains = true;	/* quicksilver.join_domains */
 static int	qs_join_keys_now = 0;	/* rewritten by the decision being made: EXPLAIN */
@@ -862,7 +869,8 @@ qs_relcache_cb(Datum arg, Oid relid)
 	if (!qs_cache_valid)
 		return;
 	if (relid == InvalidOid || relid == qs_mirrors_relid || relid == qs_allowlist_relid ||
-		relid == qs_lakes_relid || relid == qs_joins_relid)
+		relid == qs_lakes_relid || relid == qs_joins_relid || relid == qs_allowover_relid ||
+		relid == qs_deleted_relid)
 		qs_cache_valid = false;
 	else if (qs_watch_hash && hash_search(qs_watch_hash, &relid, HASH_FIND, NULL))
 		qs_cache_valid = false;
@@ -976,6 +984,165 @@ qs_array_unknown(TupleTableSlot *slot, int attno)
 	return NULL;
 }
 
+/*
+ * The operator's changes to the allowlist (docs/16, "Dump and restore"). allowlist_override holds the rows
+ * that differ from their shipped form and the operator's own rows; allowlist_deleted the shipped keys the
+ * operator deleted. A restore that ran its triggers applies both to allowlist. One that did not
+ * (pg_restore --disable-triggers, session_replication_role = replica) leaves them unapplied, and the load
+ * refuses what they name rather than admit it: an allowlist row the operator deleted is not loaded, a row
+ * whose recorded values differ is not loaded, and a recorded row that is not in allowlist admits nothing.
+ * Each is a problem that names the fix, quicksilver.allowlist_reapply(), which applies both tables.
+ */
+#define QS_FIX_KEYLEN 320
+#define QS_REAPPLY_HINT "SELECT quicksilver.allowlist_reapply() applies allowlist_override and allowlist_deleted"
+
+typedef struct QsFixEntry
+{
+	char		key[QS_FIX_KEYLEN];	/* kind, '\037', ident; zero-filled, and the hash compares all of it */
+	char	   *value;			/* the row's other columns as text (qs_row_value); NULL for a deletion */
+	bool		matched;		/* an allowlist row with this key was seen by the load */
+} QsFixEntry;
+
+static bool
+qs_fix_key(char *buf, const char *kind, const char *ident)
+{
+	int			n;
+
+	memset(buf, 0, QS_FIX_KEYLEN);
+	n = snprintf(buf, QS_FIX_KEYLEN, "%s\037%s", kind, ident);
+	return n > 0 && n < QS_FIX_KEYLEN;
+}
+
+/* the columns after kind and ident, as text: equal strings are equal rows */
+static char *
+qs_row_value(TupleTableSlot *slot)
+{
+	StringInfoData s;
+	int			att;
+
+	initStringInfo(&s);
+	for (att = 3; att <= 7; att++)
+	{
+		bool		isnull;
+		Datum		d = slot_getattr(slot, att, &isnull);
+
+		if (isnull)
+			appendStringInfoString(&s, "\001");
+		else if (att == 5)
+		{
+			/* through the type's output function: array_out needs the FmgrInfo that DirectFunctionCall does not set */
+			Oid			out;
+			bool		varlena;
+
+			getTypeOutputInfo(TEXTARRAYOID, &out, &varlena);
+			appendStringInfoString(&s, OidOutputFunctionCall(out, d));
+		}
+		else
+			appendStringInfoString(&s, TextDatumGetCString(d));
+		appendStringInfoChar(&s, '\037');
+	}
+	return s.data;
+}
+
+static List *
+qs_append_valid(List *l, Oid relid)
+{
+	return OidIsValid(relid) ? list_append_unique_oid(l, relid) : l;
+}
+
+/*
+ * The keys of an operator-change table: allowlist_deleted (withvalue false) or allowlist_override (true).
+ * NULL when the table is not there, and nothing is applied from it.
+ */
+static HTAB *
+qs_fix_load(Oid relid, Snapshot snap, bool withvalue)
+{
+	HASHCTL		ctl;
+	HTAB	   *h;
+	Relation	rel;
+	TableScanDesc scan;
+	TupleTableSlot *slot;
+
+	if (!OidIsValid(relid))
+		return NULL;
+	memset(&ctl, 0, sizeof(ctl));
+	ctl.keysize = QS_FIX_KEYLEN;
+	ctl.entrysize = sizeof(QsFixEntry);
+	ctl.hcxt = CurrentMemoryContext;
+	h = hash_create("quicksilver operator changes", 64, &ctl, HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+	rel = table_open(relid, AccessShareLock);
+	if (RelationGetDescr(rel)->natts != (withvalue ? 7 : 2))
+	{
+		qs_problem("%s: unexpected table shape", RelationGetRelationName(rel));
+		table_close(rel, AccessShareLock);
+		hash_destroy(h);
+		return NULL;
+	}
+	scan = table_beginscan(rel, snap, 0, NULL);
+	slot = table_slot_create(rel, NULL);
+	while (table_scan_getnextslot(scan, ForwardScanDirection, slot))
+	{
+		char	   *kind = qs_text_attr(slot, 1);
+		char	   *ident = qs_text_attr(slot, 2);
+		char		keybuf[QS_FIX_KEYLEN];
+		QsFixEntry *e;
+
+		if (!kind || !ident)
+			continue;
+		if (!qs_fix_key(keybuf, kind, ident))
+		{
+			qs_problem("%s %s: too long to be checked against the operator's changes, not admitted", kind, ident);
+			continue;
+		}
+		e = hash_search(h, keybuf, HASH_ENTER, NULL);
+		e->value = withvalue ? qs_row_value(slot) : NULL;
+		e->matched = false;
+	}
+	ExecDropSingleTupleTableSlot(slot);
+	table_endscan(scan);
+	table_close(rel, AccessShareLock);
+	return h;
+}
+
+/* A recorded row that no allowlist row of the load matched: it is not admitted, and the problem says so. */
+static void
+qs_fix_unmatched(HTAB *h)
+{
+	HASH_SEQ_STATUS seq;
+	QsFixEntry *e;
+
+	hash_seq_init(&seq, h);
+	while ((e = hash_seq_search(&seq)) != NULL)
+	{
+		char		name[QS_FIX_KEYLEN];
+		char	   *p;
+
+		if (e->matched)
+			continue;
+		memcpy(name, e->key, QS_FIX_KEYLEN);
+		for (p = name; *p; p++)
+			if (*p == '\037')
+				*p = ' ';
+		qs_problem("%s: the operator's row (allowlist_override) is not in allowlist, so it admits nothing; %s",
+				   name, QS_REAPPLY_HINT);
+	}
+}
+
+static void
+qs_fix_free(HTAB *h)
+{
+	HASH_SEQ_STATUS seq;
+	QsFixEntry *e;
+
+	if (h == NULL)
+		return;
+	hash_seq_init(&seq, h);
+	while ((e = hash_seq_search(&seq)) != NULL)
+		if (e->value != NULL)
+			pfree(e->value);
+	hash_destroy(h);
+}
+
 /* allowlist columns: kind, ident, collation, volatility, options, verified_by, note */
 static void
 qs_load_allowlist(Snapshot snap)
@@ -983,12 +1150,16 @@ qs_load_allowlist(Snapshot snap)
 	Relation	rel = table_open(qs_allowlist_relid, AccessShareLock);
 	TableScanDesc scan = table_beginscan(rel, snap, 0, NULL);
 	TupleTableSlot *slot = table_slot_create(rel, NULL);
+	HTAB	   *fix_del = NULL;
+	HTAB	   *fix_over = NULL;
 
 	if (RelationGetDescr(rel)->natts < 6)
 	{
 		qs_problem("allowlist: unexpected table shape");
 		goto done;
 	}
+	fix_del = qs_fix_load(qs_deleted_relid, snap, false);
+	fix_over = qs_fix_load(qs_allowover_relid, snap, true);
 	while (table_scan_getnextslot(scan, ForwardScanDirection, slot))
 	{
 		char	   *kind = qs_text_attr(slot, 1);
@@ -1003,6 +1174,42 @@ qs_load_allowlist(Snapshot snap)
 
 		if (!kind || !ident || !coll || !vol)
 			continue;
+		if (fix_del != NULL || fix_over != NULL)
+		{
+			char		keybuf[QS_FIX_KEYLEN];
+			QsFixEntry *ov = NULL;
+
+			if (!qs_fix_key(keybuf, kind, ident))
+			{
+				qs_problem("%s %s: too long to be checked against the operator's changes, not admitted", kind, ident);
+				continue;
+			}
+			if (fix_over != NULL)
+			{
+				ov = hash_search(fix_over, keybuf, HASH_FIND, NULL);
+				if (ov != NULL)
+					ov->matched = true;
+			}
+			if (fix_del != NULL && hash_search(fix_del, keybuf, HASH_FIND, NULL) != NULL)
+			{
+				qs_problem("%s %s: the operator deleted it (allowlist_deleted), but the row is here: not loaded; %s",
+						   kind, ident, QS_REAPPLY_HINT);
+				continue;
+			}
+			if (ov != NULL)
+			{
+				char	   *now = qs_row_value(slot);
+				bool		same = strcmp(now, ov->value) == 0;
+
+				pfree(now);
+				if (!same)
+				{
+					qs_problem("%s %s: the row differs from the operator's (allowlist_override), so it is not loaded; %s",
+							   kind, ident, QS_REAPPLY_HINT);
+					continue;
+				}
+			}
+		}
 		if (!verified || verified[0] == '\0')
 		{
 			qs_problem("%s %s: no verified_by, ignored", kind, ident);
@@ -1168,7 +1375,11 @@ qs_load_allowlist(Snapshot snap)
 		e->bucket = qs_array_has(slot, 5, "bucket");
 		e->zone_cast = qs_array_has(slot, 5, "zonecast");
 	}
+	if (fix_over != NULL)
+		qs_fix_unmatched(fix_over);
 done:
+	qs_fix_free(fix_del);
+	qs_fix_free(fix_over);
 	ExecDropSingleTupleTableSlot(slot);
 	table_endscan(scan);
 	table_close(rel, AccessShareLock);
@@ -2941,10 +3152,11 @@ qs_reuse_mirror(QsMirror *m)
 static bool
 qs_registry_lockable(void)
 {
-	Oid			rels[4] = {qs_mirrors_relid, qs_allowlist_relid, qs_lakes_relid, qs_joins_relid};
+	Oid			rels[6] = {qs_mirrors_relid, qs_allowlist_relid, qs_lakes_relid, qs_joins_relid,
+						   qs_allowover_relid, qs_deleted_relid};
 	int			i;
 
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < 6; i++)
 		if (OidIsValid(rels[i]) && !ConditionalLockRelationOid(rels[i], AccessShareLock))
 			return false;
 	return true;
@@ -3049,6 +3261,7 @@ qs_load_registry(void)
 	qs_registry_blocked = false;
 	qs_mirrors_relid = qs_allowlist_relid = qs_lakes_relid = InvalidOid;
 	qs_joins_relid = InvalidOid;
+	qs_allowover_relid = qs_deleted_relid = InvalidOid;
 	qs_join_rows = NIL;
 	qs_lakes = NIL;
 	keep_attached = qs_lakes_attached;
@@ -3102,6 +3315,8 @@ qs_load_registry(void)
 	qs_lakes_relid = qs_own_table(nsp, ext, "lakes");
 	/* optional: an extension without it simply has no join rewrites */
 	qs_joins_relid = qs_own_table(nsp, ext, "join_domains");
+	qs_allowover_relid = qs_own_table(nsp, ext, "allowlist_override");
+	qs_deleted_relid = qs_own_table(nsp, ext, "allowlist_deleted");
 	/*
 	 * Not waited for (qs_registry_lockable). A load that cannot have the tables leaves the registry
 	 * not installed and the cache invalid: the statement is the heap's, and the next one loads again.
@@ -6287,6 +6502,8 @@ qs_combine(PlannedStmt *heap, PlannedStmt *mirror, uint64 queryid, const char *r
 	heap->relationOids = list_concat_unique_oid(heap->relationOids, mirror_relids);
 	heap->relationOids = list_append_unique_oid(heap->relationOids, qs_mirrors_relid);
 	heap->relationOids = list_append_unique_oid(heap->relationOids, qs_allowlist_relid);
+	heap->relationOids = qs_append_valid(heap->relationOids, qs_allowover_relid);
+	heap->relationOids = qs_append_valid(heap->relationOids, qs_deleted_relid);
 	/*
 	 * No range table entry is added for a mirror relation: the plan cache locks every range table entry
 	 * that names a relation before it reuses a plan, and a lock it waits for while the heap is held is one
@@ -8357,6 +8574,8 @@ qs_planner_impl(Query *parse, const char *query_string, int cursorOptions, Param
 		if (orig != NULL)
 		{
 			heap->relationOids = list_append_unique_oid(heap->relationOids, qs_allowlist_relid);
+			heap->relationOids = qs_append_valid(heap->relationOids, qs_allowover_relid);
+			heap->relationOids = qs_append_valid(heap->relationOids, qs_deleted_relid);
 			heap->relationOids = list_concat_unique_oid(heap->relationOids, deps);
 		}
 	}

@@ -986,11 +986,19 @@ operator's allowlist rows and deletions, the registry, the join domains and
 `quicksilver.lakes`. `quicksilver.ddl_log` and the lake files stay. Re-apply the
 operator's rows from the dump and restart every sidecar so it registers its tables again.
 
-Dump and restore. `pg_dump` carries the operator's allowlist rows and the registry;
-`CREATE EXTENSION` restores the shipped rows. A shipped row an operator deleted comes
-back after a restore: delete it again. The registry's applied position is cleared, so a
-restored node answers from the heap until a sidecar reports. Lake files are not in a
-dump; the sidecar rebuilds them.
+Dump and restore. `pg_dump` carries the operator's allowlist changes, not a copy of the
+seed: the rows that differ from their shipped form and the operator's own rows
+(`quicksilver.allowlist_override`), and the shipped keys the operator deleted
+(`quicksilver.allowlist_deleted`). `CREATE EXTENSION` restores the shipped rows and the
+restore applies those two tables to them: a changed shipped row keeps the operator's
+values, a deleted one stays deleted, and a shipped row the operator did not touch takes
+the new release's form. A restore that skips triggers (`pg_restore --disable-triggers` on
+a data-only restore, or `session_replication_role = replica`) applies none of them. The
+library then refuses what they name: a row the operator deleted is not loaded, nor is a
+row whose recorded values differ. `quicksilver.allowlist_problems()` lists each, and
+`SELECT quicksilver.allowlist_reapply();` (owner only) applies both tables. The
+registry's applied position is cleared, so a restored node answers from the heap until a
+sidecar reports. Lake files are not in a dump; the sidecar rebuilds them.
 
 A promoted server. The first start of this sidecar against a server that has been promoted
 re-snapshots, once, each table whose stored position predates timeline recording and lies

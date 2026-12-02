@@ -32,10 +32,14 @@ Cases (the default is 1,3, which CI runs; 4 and 5 need --old-prefix):
   2  the freshness_wait statement of case 1a, on the 0.1 shape, while the table is pending: it
      ends at once (no mark, so no wait) with an answer equal to the heap's. It is checked inside
      case 1.
-  3  pg_dump of a 0.2 database with operator rows and registry rows, restored into a fresh
-     database on a fresh cluster: no error, the extension is 0.2, allowlist_problems() is empty,
-     the operator's row is there once, and no restored registry row carries an applied LSN.
-     Known gap, reported and not checked: a shipped row the operator deleted comes back.
+  3  pg_dump of a 0.2 database whose allowlist the operator changed (an operator row; a shipped row
+     deleted; one modified; one modified then deleted; one deleted and added back identically; one
+     deleted and added back differently) and registry rows, restored into a fresh database on a fresh
+     cluster three ways: pg_restore; pg_dump | psql; and pg_restore with a newer release's seed (a
+     simulated one: a row the old release did not have, a changed shipped row the operator did not
+     touch) between its pre-data and data sections. Each restore must reproduce the allowlist, the
+     deleted keys and the shipped keys of the dumped database, with no error, the extension 0.2,
+     allowlist_problems() empty, no restored registry row carrying an applied LSN.
   4  the 0.2 SQL reaching standbys that run the ebc7ce5 library after the upgrade ran on the
      primary (the rollout mistake): no crash, no wrong answer; what the old standbys do is printed.
   5  the way back from 0.2: DROP EXTENSION, then CREATE EXTENSION VERSION '0.1' with the 0.1
@@ -55,7 +59,7 @@ are seeded into the primary from --duckdb-ext (default: the first directory unde
 ~postgres/.duckdb/extensions), so no network is needed. The cluster runs as the postgres user
 when this script runs as root. Ports: --pport (primary), --sport (standby A), --bport (standby
 B), --hport (the sidecar's health); the sidecar's local socket is named for --hport + 1, and
-nothing listens on that TCP port. Case 3 restores into a third cluster on port 8625. Exit status 0 when every check passes.
+nothing listens on that TCP port. Case 3 restores into a third cluster on --rport (default 8625). Exit status 0 when every check passes.
 """
 
 import argparse
@@ -575,23 +579,36 @@ def case1(args, c, shape, root):
         cl.stop_all()
 
 
-RESTORE_PORT = 8625  # the restored cluster's primary; nothing else runs there
 
 
+# The new case 3 and its helpers (spliced into skew_test.py in place of the old case3).
 def case3(args, c, root):
-    """A 0.2 database with operator rows and the sidecar's registry rows, dumped with pg_dump and
-    restored into a fresh database on a fresh cluster (no sidecar, no lake there)."""
+    """A 0.2 database with the operator's changes to the allowlist and the sidecar's registry rows,
+    dumped with pg_dump, and restored three ways into fresh databases on a fresh cluster (no sidecar,
+    no lake there): pg_restore, pg_dump | psql, and pg_restore with a newer release's seed in between.
+    Each restore must reproduce the dumped database's allowlist, deleted keys and shipped keys."""
     label = "case3"
     print(f"== {label}")
     cl, pc = build(args, root, None)
     sa = cl.conn(args.sport)
-    ry = Cluster(args, os.path.join(root, "restore"), RESTORE_PORT, 0, 0, 0)
+    ry = Cluster(args, os.path.join(root, "restore"), args.rport, 0, 0, 0)
     try:
         c.ok(wait_mirrored(sa), f"{label}: both tables are mirrored on standby A before the dump")
-        seed_count = scalar(pc, "SELECT count(*) FROM quicksilver.allowlist")
+        # The operator's changes, one per case of the dump (pg_quicksilver--0.2.sql, allowlist_shipped).
         pc.execute("""INSERT INTO quicksilver.allowlist (kind, ident, options, verified_by)
                       VALUES ('aggregate', 'sum(smallint)', '{}', 'operator: mine')""")
         pc.execute("DELETE FROM quicksilver.allowlist WHERE kind = 'feature' AND ident = 'limit'")
+        pc.execute("UPDATE quicksilver.allowlist SET collation_rule = 'any' WHERE kind = 'aggregate' AND ident = 'count()'")
+        pc.execute("UPDATE quicksilver.allowlist SET note = 'operator: modified then deleted' "
+                   "WHERE kind = 'aggregate' AND ident = 'min(text)'")
+        pc.execute("DELETE FROM quicksilver.allowlist WHERE kind = 'aggregate' AND ident = 'min(text)'")
+        pc.execute("CREATE TEMP TABLE saved_same AS SELECT * FROM quicksilver.allowlist "
+                   "WHERE kind = 'feature' AND ident = 'order_by'")
+        pc.execute("DELETE FROM quicksilver.allowlist WHERE kind = 'feature' AND ident = 'order_by'")
+        pc.execute("INSERT INTO quicksilver.allowlist SELECT * FROM saved_same")
+        pc.execute("DELETE FROM quicksilver.allowlist WHERE kind = 'feature' AND ident = 'group_by'")
+        pc.execute("""INSERT INTO quicksilver.allowlist (kind, ident, options, verified_by)
+                      VALUES ('feature', 'group_by', '{}', 'operator: re-added')""")
         registry = scalar(pc, "SELECT count(*) FROM quicksilver.mirrors")
         # The registry's applied_lsn is "the durable copy, written on the primary" (the 0.2 install
         # script, at the registry): the sidecar leaves it NULL, so this sets it as a writer would.
@@ -599,21 +616,30 @@ def case3(args, c, root):
         print(f"    info: registry rows with a durable applied LSN before the dump: "
               f"{scalar(pc, 'SELECT count(*) FROM quicksilver.mirrors WHERE applied_lsn IS NOT NULL')}")
         c.ok(registry >= 2, f"{label}: the sidecar registered its tables ({registry} registry rows)")
+        c.eq(try_query(pc, "SELECT kind || '/' || ident FROM quicksilver.allowlist_deleted ORDER BY 1", []),
+             [("aggregate/min(text)",), ("feature/limit",)],
+             f"{label}: the dumped database records the two shipped keys the operator deleted")
+        source = allowlist_state(pc)
+        source_order_by = try_query(pc, ORDER_BY_ROW)
         cl.stop_sidecar()
         dump = os.path.join(root, "app.dump")
+        plain = os.path.join(root, "app.sql")
         globals_sql = os.path.join(root, "globals.sql")
         run_pg([cl.pg("pg_dumpall"), "--globals-only", "-h", "localhost", "-p", str(args.pport), "-U", "postgres",
                 "-f", globals_sql], cl.env())
         run_pg([cl.pg("pg_dump"), "-Fc", "-h", "localhost", "-p", str(args.pport), "-U", "postgres", "-d", "app",
                 "-f", dump], cl.env())
+        run_pg([cl.pg("pg_dump"), "-h", "localhost", "-p", str(args.pport), "-U", "postgres", "-d", "app",
+                "-f", plain], cl.env())
         os.chmod(dump, 0o644)
+        os.chmod(plain, 0o644)
 
         ry.init_primary()
         with ry.pconn("postgres") as admin:
             admin.execute("CREATE DATABASE app")
-        run_pg([ry.pg("psql"), "-X", "-q", "-h", "localhost", "-p", str(RESTORE_PORT), "-U", "postgres", "-d",
+        run_pg([ry.pg("psql"), "-X", "-q", "-h", "localhost", "-p", str(args.rport), "-U", "postgres", "-d",
                 "postgres", "-v", "ON_ERROR_STOP=0", "-f", globals_sql], ry.env(), check=False)
-        restore = run_pg([ry.pg("pg_restore"), "-h", "localhost", "-p", str(RESTORE_PORT), "-U", "postgres",
+        restore = run_pg([ry.pg("pg_restore"), "-h", "localhost", "-p", str(args.rport), "-U", "postgres",
                           "-d", "app", dump], ry.env(), check=False)
         errors = [line for line in restore.stderr.splitlines() if line.startswith("pg_restore: error")]
         print(f"    pg_restore exit {restore.returncode}, {len(errors)} errors")
@@ -626,14 +652,7 @@ def case3(args, c, root):
              f"{label}: the restored extension is 0.2")
         c.eq([p for (p,) in rows_of(rc, "SELECT * FROM quicksilver.allowlist_problems()")], [],
              f"{label}: allowlist_problems() is empty after the restore")
-        c.eq(scalar(rc, "SELECT count(*) FROM quicksilver.allowlist WHERE verified_by = 'operator: mine'"), 1,
-             f"{label}: the operator's row is there exactly once")
-        c.eq(scalar(rc, "SELECT count(*) - count(DISTINCT (kind, ident)) FROM quicksilver.allowlist"), 0,
-             f"{label}: no allowlist key is duplicated")
-        # Known gap, not a check: a shipped row the operator deleted comes back after a restore,
-        # because CREATE EXTENSION seeds every shipped key and the dump carries no deletion.
-        back = scalar(rc, "SELECT count(*) FROM quicksilver.allowlist WHERE kind = 'feature' AND ident = 'limit'")
-        print(f"    info: known gap, the seed row the operator deleted is back after the restore: {back == 1}")
+        check_restored(c, label, rc, allowlist_state(rc), source, source_order_by)
         c.eq(scalar(rc, "SELECT count(*) FROM quicksilver.mirrors"), registry,
              f"{label}: the registry rows are restored ({registry})")
         # applied_lsn is this cluster's WAL position for the lake. The router takes it as a floor on
@@ -652,10 +671,137 @@ def case3(args, c, root):
         c.ok(bool(reason), f"{label}: with a reason")
         c.eq(routed, heap, f"{label}: and equals the heap's answer")
         rc.close()
+
+        # pg_dump | psql: the plain format, into a database of its own
+        run_pg([ry.pg("psql"), "-X", "-q", "-h", "localhost", "-p", str(args.rport), "-U", "postgres", "-d",
+                "postgres", "-c", "CREATE DATABASE app_plain"], ry.env())
+        psql = run_pg([ry.pg("psql"), "-X", "-q", "-h", "localhost", "-p", str(args.rport), "-U", "postgres",
+                       "-d", "app_plain", "-v", "ON_ERROR_STOP=1", "-f", plain], ry.env(), check=False)
+        c.eq(psql.returncode, 0, f"{label}: the plain dump restores through psql without error")
+        pl = ry.conn(args.rport, "app_plain")
+        check_restored(c, f"{label}/psql", pl, allowlist_state(pl), source, source_order_by)
+        pl.close()
+
+        # pg_restore --disable-triggers: the restore's triggers do not run, so the operator's changes are in the
+        # tables and unapplied. The load must say so and admit nothing they name (a row the operator deleted is
+        # still there, and not admitted); allowlist_reapply() applies them, and the allowlist is the dumped one.
+        run_pg([ry.pg("psql"), "-X", "-q", "-h", "localhost", "-p", str(args.rport), "-U", "postgres", "-d",
+                "postgres", "-c", "CREATE DATABASE app_notrig"], ry.env())
+        # --disable-triggers applies to a data-only restore (pg_restore's documentation): the schema, the
+        # extension and its seed first, then the data with the triggers of the target's tables disabled.
+        run_pg([ry.pg("pg_restore"), "-h", "localhost", "-p", str(args.rport), "-U", "postgres", "-d", "app_notrig",
+                "--section=pre-data", dump], ry.env())
+        notrig = run_pg([ry.pg("pg_restore"), "--data-only", "--disable-triggers", "-h", "localhost", "-p",
+                         str(args.rport), "-U", "postgres", "-d", "app_notrig", dump], ry.env(), check=False)
+        c.eq(notrig.returncode, 0, f"{label}/notrig: pg_restore --disable-triggers finished without errors")
+        nt = ry.conn(args.rport, "app_notrig")
+        unapplied = [p for (p,) in rows_of(nt, "SELECT * FROM quicksilver.allowlist_problems()")]
+        for p in unapplied[:8]:
+            print(f"    info: {p[:200]}")
+        c.eq(len(unapplied), 5, f"{label}/notrig: the load reports the five changes it does not apply")
+        c.ok(bool(unapplied) and all("allowlist_reapply" in p for p in unapplied),
+             f"{label}/notrig: every problem names the fix, allowlist_reapply()")
+        limit_admitted = "SELECT count(*) FROM quicksilver.unsafe_constructs('SELECT 1 AS a ORDER BY 1 LIMIT 1') WHERE kind = 'feature' AND ident = 'limit'"
+        c.eq(scalar(nt, limit_admitted), 1, f"{label}/notrig: a row the operator deleted, still present, admits nothing")
+        nt.execute("SELECT quicksilver.allowlist_reapply()")
+        c.eq([p for (p,) in rows_of(nt, "SELECT * FROM quicksilver.allowlist_problems()")], [],
+             f"{label}/notrig: after allowlist_reapply() no problem is left")
+        c.eq(scalar(nt, limit_admitted), 1, f"{label}/notrig: the deleted row stays unadmitted after the repair")
+        c.eq(allowlist_state(nt), source, f"{label}/notrig: after the repair the allowlist equals the dumped database's")
+        nt.close()
+
+        # A newer release's seed between the two sections of a pg_restore: the seed's new row appears, a
+        # shipped row the operator did not touch takes the new shipped form, and the operator's changes hold.
+        run_pg([ry.pg("psql"), "-X", "-q", "-h", "localhost", "-p", str(args.rport), "-U", "postgres", "-d",
+                "postgres", "-c", "CREATE DATABASE app_newer"], ry.env())
+        run_pg([ry.pg("pg_restore"), "-h", "localhost", "-p", str(args.rport), "-U", "postgres", "-d", "app_newer",
+                "--section=pre-data", dump], ry.env())
+        nc = ry.conn(args.rport, "app_newer")
+        try:
+            nc.execute(NEWER_SEED)
+        except (psycopg.errors.UndefinedTable, psycopg.errors.UndefinedColumn) as e:
+            c.ok(False, f"{label}/newer: the simulated seed applies to the restored shape ({e.diag.message_primary})")
+        nrestore = run_pg([ry.pg("pg_restore"), "-h", "localhost", "-p", str(args.rport), "-U", "postgres",
+                           "-d", "app_newer", "--section=data", dump], ry.env(), check=False)
+        c.eq(nrestore.returncode, 0, f"{label}/newer: the data section restores without error")
+        c.eq(scalar(nc, "SELECT count(*) FROM quicksilver.allowlist WHERE kind = 'feature' AND ident = 'skew_newer'"), 1,
+             f"{label}/newer: the row the newer seed adds is there once")
+        c.eq(scalar(nc, "SELECT note FROM quicksilver.allowlist WHERE kind = 'aggregate' AND ident = 'max(text)'"),
+             "newer shipped form", f"{label}/newer: a shipped row the operator did not touch has the newer shipped form")
+        c.eq(scalar(nc, "SELECT collation_rule FROM quicksilver.allowlist WHERE kind = 'aggregate' AND ident = 'count()'"),
+             "any", f"{label}/newer: the operator's change to a shipped row holds")
+        c.eq(scalar(nc, "SELECT count(*) FROM quicksilver.allowlist WHERE kind = 'feature' AND ident = 'limit'"), 0,
+             f"{label}/newer: the row the operator deleted stays deleted")
+        nc.close()
     finally:
         sa.close()
         ry.stop_all()
         cl.stop_all()
+
+
+ALLOWLIST_ROWS = """SELECT count(*), coalesce(md5(string_agg(concat_ws('|', kind, ident, collation_rule, volatility,
+                      options::text, verified_by, coalesce(note, '<null>')), chr(10) ORDER BY kind, ident)), '')
+                    FROM quicksilver.allowlist"""
+ALLOWLIST_DELETED = """SELECT count(*), coalesce(md5(string_agg(concat_ws('|', kind, ident), chr(10)
+                         ORDER BY kind, ident)), '') FROM quicksilver.allowlist_deleted"""
+ALLOWLIST_SHIPPED = """SELECT count(*), coalesce(md5(string_agg(concat_ws('|', kind, ident, shipped_md5), chr(10)
+                         ORDER BY kind, ident)), '') FROM quicksilver.allowlist_shipped"""
+
+# What a newer release's seed adds, applied between the pre-data and the data section of a restore: a
+# shipped row the old release did not have, and a changed shipped row ('max(text)') the operator did not
+# touch, with its shipped md5 recomputed as the new seed would hold it.
+NEWER_SEED = """
+INSERT INTO quicksilver.allowlist (kind, ident, collation_rule, volatility, options, verified_by, note)
+VALUES ('feature', 'skew_newer', 'none', 'immutable', '{}', 'newer seed (simulated)', 'new');
+INSERT INTO quicksilver.allowlist_shipped (kind, ident, shipped_md5)
+VALUES ('feature', 'skew_newer', md5(row('none', 'immutable', '{}'::text[], 'newer seed (simulated)', 'new')::text));
+UPDATE quicksilver.allowlist SET note = 'newer shipped form' WHERE kind = 'aggregate' AND ident = 'max(text)';
+UPDATE quicksilver.allowlist_shipped s
+   SET shipped_md5 = md5(row(a.collation_rule, a.volatility, a.options, a.verified_by, a.note)::text)
+  FROM quicksilver.allowlist a
+ WHERE s.kind = 'aggregate' AND s.ident = 'max(text)' AND a.kind = s.kind AND a.ident = s.ident;
+"""
+
+
+def try_query(conn, sql, default=None):
+    """The rows of sql, or default when a table it reads does not exist (a database of an older release):
+    a check that reads it fails, and nothing stops the others."""
+    try:
+        return conn.execute(sql).fetchall()
+    except (psycopg.errors.UndefinedTable, psycopg.errors.UndefinedColumn):
+        return default
+
+
+def allowlist_state(conn):
+    """The allowlist, its deleted keys and its shipped keys, as (count, md5) each; None for a table that
+    does not exist."""
+    return tuple(None if (r := try_query(conn, q)) is None else r[0] for q in
+                 (ALLOWLIST_ROWS, ALLOWLIST_DELETED, ALLOWLIST_SHIPPED))
+
+
+ORDER_BY_ROW = """SELECT kind, ident, collation_rule, volatility, options::text, verified_by, note
+                  FROM quicksilver.allowlist WHERE kind = 'feature' AND ident = 'order_by'"""
+
+
+def check_restored(c, label, conn, state, source, order_by_row):
+    """The restored allowlist is the dumped one (the same rows, deleted keys and shipped keys), and each
+    operator case reads as the operator left it. order_by_row: the dumped row of the shipped key that the
+    operator deleted and added back identically."""
+    c.eq(state, source, f"{label}: the allowlist, its deleted keys and its shipped keys equal the dumped database's")
+    c.eq(scalar(conn, "SELECT count(*) FROM quicksilver.allowlist WHERE verified_by = 'operator: mine'"), 1,
+         f"{label}: the operator's row is there exactly once")
+    c.eq(scalar(conn, "SELECT count(*) - count(DISTINCT (kind, ident)) FROM quicksilver.allowlist"), 0,
+         f"{label}: no allowlist key is duplicated")
+    c.eq(scalar(conn, "SELECT count(*) FROM quicksilver.allowlist WHERE kind = 'feature' AND ident = 'limit'"), 0,
+         f"{label}: a shipped row the operator deleted stays deleted")
+    c.eq(scalar(conn, "SELECT count(*) FROM quicksilver.allowlist WHERE kind = 'aggregate' AND ident = 'min(text)'"), 0,
+         f"{label}: a shipped row the operator modified and then deleted stays deleted")
+    c.eq(scalar(conn, "SELECT collation_rule FROM quicksilver.allowlist WHERE kind = 'aggregate' AND ident = 'count()'"),
+         "any", f"{label}: a shipped row the operator modified keeps the operator's value")
+    c.eq(try_query(conn, ORDER_BY_ROW), order_by_row,
+         f"{label}: a shipped row deleted and added back identically is restored as dumped")
+    c.eq(scalar(conn, "SELECT verified_by FROM quicksilver.allowlist WHERE kind = 'feature' AND ident = 'group_by'"),
+         "operator: re-added", f"{label}: a shipped row deleted and added back differently keeps the new row")
 
 
 def rows_of(conn, sql):
@@ -822,6 +968,7 @@ def main():
     ap.add_argument("--sport", type=int, default=8621)
     ap.add_argument("--bport", type=int, default=8622)
     ap.add_argument("--hport", type=int, default=8623)
+    ap.add_argument("--rport", type=int, default=8625, help="case 3: the restored cluster's primary")
     ap.add_argument("--rows", type=int, default=1000)
     ap.add_argument("--shapes", default="first,second,third")
     ap.add_argument("--cases", default="1,3", help="comma-separated: 1,2,3,4,5 (2 runs with 1; 4 and 5 need --old-prefix)")
